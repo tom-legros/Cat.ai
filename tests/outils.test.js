@@ -173,3 +173,16 @@ test('date_heure : l horloge du PC, sans rien demander (pas sur une petite machi
   assert.match(r, /^Nous sommes le \S+ \d{1,2} \S+ \d{4}, il est \d{2}:\d{2} \(/);
   assert.ok(r.includes(String(new Date().getFullYear())));
 });
+
+test('apercuResultat : un extrait court et utile du résultat d un outil, pour dérouler la ligne du journal', () => {
+  const { apercuResultat } = require('../principal/outils');
+  const fichier = Array.from({ length: 80 }, (_, i) => `ligne ${i + 1}`).join('\n');
+  const lu = apercuResultat('lire_fichier', { chemin: 'a.js' }, fichier);
+  assert.match(lu, /^ligne 1\n/);
+  assert.ok(lu.split('\n').length <= 26, 'au plus 25 lignes et la mention de la suite');
+  assert.match(lu, /… \(\d+ lignes de plus\)$/);
+  assert.equal(apercuResultat('lire_fichier', { chemin: '.env' }, "L'utilisateur a refusé la lecture de .env"), '');
+  assert.ok(apercuResultat('chercher_web', { requete: 'x' }, 'Résultats de recherche :\n' + 'r\n'.repeat(500)).length <= 1500);
+  assert.equal(apercuResultat('date_heure', {}, 'samedi'), '', 'les outils sans intérêt à dérouler ne donnent rien');
+  assert.equal(apercuResultat('lire_fichier', { chemin: 'a.js' }, 'Erreur : a.js n\'existe pas'), "Erreur : a.js n'existe pas");
+});

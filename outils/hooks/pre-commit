@@ -1,0 +1,17 @@
+#!/bin/sh
+# Cat Ai : les tests (npm test) doivent passer avant chaque commit. Environ 40 s.
+# Branché par : git config core.hooksPath outils/hooks   (voir docs/developpement.md)
+# Pour passer outre une seule fois, en cas d'urgence : git commit --no-verify
+echo "Cat Ai : tests avant le commit (environ 40 s)..."
+# Pendant un hook, git définit GIT_DIR, GIT_INDEX_FILE… Les tests qui créent leurs propres dépôts temporaires
+# (chantiers, copies) en hériteraient et viseraient le dépôt du projet : on les retire d'abord.
+unset $(git rev-parse --local-env-vars)
+sortie=$(npm test 2>&1)
+if [ $? -ne 0 ]; then
+  echo "$sortie" | grep -E "^(✖|ℹ (tests|pass|fail))" | head -40
+  echo ""
+  echo "Commit annulé : des tests échouent. Corrige-les (ou git commit --no-verify en cas d'urgence)."
+  exit 1
+fi
+echo "$sortie" | grep -E "^ℹ (pass|fail)"
+exit 0

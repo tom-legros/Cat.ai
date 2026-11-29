@@ -117,8 +117,7 @@ function creerRenduMarkdown(ecrire, { couleurs = true } = {}) {
     const r = l.trim();
     if (/^(```|~~~)/.test(r)) {
       dansCode = !dansCode;
-      if (dansCode && /^```\s*(qcm|choix)\b/i.test(r)) dansQcm = true;
-      else if (!dansCode && dansQcm) { dansQcm = false; ecrire(st.gris('(QCM : les questions arrivent juste en dessous)')); return true; }
+      // Plus de QCM interactif dans catai : un bloc qcm ou choix (malgré la consigne) s'affiche comme du code
       return false; // la ligne disparaît, avec son retour à la ligne
     }
     if (r.startsWith('|')) {
@@ -165,7 +164,7 @@ function creerRenduMarkdown(ecrire, { couleurs = true } = {}) {
     // Fin de la réponse (ou avant une action) : ce qui attend est écrit tel quel, marques comprises
     fin() {
       // Un bloc qcm que le modèle n'a pas fermé : la réponse finit dedans, on l'annonce quand même
-      if (dansQcm) { dansQcm = false; dansCode = false; ligne = ''; lu = 0; genre = null; ecrire(`${st.gris('(QCM : les questions arrivent juste en dessous)')}\n`); return; }
+      if (dansQcm) { dansQcm = false; dansCode = false; ligne = ''; lu = 0; genre = null; return; }
       if (!ligne) return;
       if (genre === null) deciderDebut(true);
       if (genre === 'entiere') ecrireEntiere(ligne); else avancer(true);

@@ -178,7 +178,7 @@ test('discuter : fonctionnement normal sans interruption intempestive', async ()
   assert.equal(resultat.historique.at(-1).content, 'Terminé.');
 });
 
-// Vu par Tom (2026-11-27) : après des outils, le modèle finissait sans rien écrire (« Terminé », réponse vide).
+// Vu en test (2026-11-27) : après des outils, le modèle finissait sans rien écrire (« Terminé », réponse vide).
 test('discuter : une réponse finale vide après des outils est redemandée une fois ; sans outil, on ne relance pas', async () => {
   const d = projetTemporaire();
   const m = fauxModele([{ outils: [appel('lire_fichier', { chemin: 'a.js' })] }, { texte: '' }, { texte: 'Ton fichier déclare a.' }]);

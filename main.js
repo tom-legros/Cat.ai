@@ -11,10 +11,13 @@ const fileOllama = creerFileOllama();
 
 const { configurerStockage, readJson, writeJson, prendreAlertes } = require('./principal/stockage');
 const { IGNORED, MAX_FILE, MAX_FICHIER_OUTIL, cheminSur, estSensible, fichierSensible, listFiles, fichiersCites, contenuJoint } = require('./principal/fichiers');
-const { outilsPour } = require('./principal/outils');
+const { outilsPour, apercuResultat } = require('./principal/outils');
 const { hote, HOTES_LOCAUX, fournisseurGratuit, modeleGratuit, conseilGratuit, adresseValide } = require('./principal/gratuit');
 const { LIMITES_OLLAMA, MAX_JOINT, limitesTaille, raccourcir, listeCourte, compacter } = require('./principal/taille');
 const { ajouterFait, nettoyerPrenom, nettoyerMemoire, demandeMemoire } = require('./principal/memoire');
+const { lireMemoire, ecrireMemoire, FICHIER: FICHIER_MEMOIRE } = require('./principal/memoire-md');
+// La mémoire du chat : catai.md dans le dossier de l'app (principal/memoire-md.js)
+const dossierApp = () => app.getPath('userData');
 const { configurerMiseAJour } = require('./principal/miseajour');
 const { urlsDans, adresseSearxng, chercherSearxng } = require('./principal/web');
 const { integrerMenu } = require('./principal/menu-linux');
@@ -39,9 +42,14 @@ const { BINAIRES, lireTexteDocument, texteJointDocument, idValide } = require('.
 const { lancerMission } = require('./principal/mission');
 const { lancerTestsProjet, verifierSyntaxe } = require('./principal/tests-projet');
 const { creerFileTaches } = require('./principal/taches');
+const { nomFichier, pageFiche, policesIntegrees } = require('./principal/fiche');
+const { noterReponse, aReviser, qcmDeRevision, resumeCarnet } = require('./principal/revisions');
 // Textes extraits des PDF et longs fichiers glissés dans la discussion
 const DOSSIER_DOCUMENTS = () => path.join(app.getPath('userData'), 'documents');
-const { OLLAMA, GARDER_CHARGE, LEGERE, optionsOllama, sansReflexion, REFLEXION, envoyerOllama, envoyerOpenAI, vulkanUtile } = require('./principal/envoi');
+const { OLLAMA, GARDER_CHARGE, LEGERE, optionsOllama, reglerCouchesGpu, sansReflexion, REFLEXION, envoyerOllama, envoyerOpenAI, vulkanUtile } = require('./principal/envoi');
+const couchesGpu = require('./principal/couches-gpu');
+const majOllama = require('./principal/maj-ollama');
+const { connecteursActifs } = require('./principal/connecteurs');
 const { allegerMessages, dechargerAutres, cacheConnu, cacheReutilisable, tientEnMemoire } = require('./principal/machine-legere');
 const { ARRETS, promptBrutPossible, promptQwen } = require('./principal/prompt-brut');
 const {
@@ -63,6 +71,10 @@ configurerStockage({
 });
 
 // ---------- Ollama ----------
+// Couches sur la carte graphique, réglées par modèle quand il déborde de la mémoire vidéo (principal/couches-gpu.js)
+const reglageCouches = couchesGpu.creerReglage({ lire: () => readJson('couches-gpu.json', {}), ecrire: (e) => writeJson('couches-gpu.json', e), ollama: OLLAMA });
+reglerCouchesGpu(reglageCouches.couches);
+const ajusterCouches = (modele, statistiques) => reglageCouches.apres(modele, statistiques);
 // On lance seulement le serveur, caché, au lieu de l'appli Ollama et de sa fenêtre.
 // S'il tournait déjà, on ne touche à rien ; si c'est nous qui l'avons lancé, on l'arrête en quittant.
 let serveurOllama = null;
@@ -191,14 +203,17 @@ const uiFenetres = {
 // Le contexte des outils pour une réponse : dossier ouvert, réglages, ce qui est joint, et comment demander l'accord
 // auto : mode Auto, projetInitial est alors le dossier de la copie de l'agent. Il y écrit sans fenêtre avant / après
 // (la copie ne touche pas le projet) et n'en sort pas : ouvrir un autre dossier lui est refusé.
+
 function contexteAgent({ prof, fournisseurId, liensDonnes = [], documentsJoints = new Set(), signal, maxExtrait = 20000, requeteId, projetInitial = projectDir, auto = false, taches = true }) {
   const config = infosFournisseur(fournisseurId);
   let dossier = projetInitial;
   const ui = {
     ...uiFenetres,
+    // Dans la conversation (moins de fenêtres) ; une vraie fenêtre Windows seulement pour un fichier sensible ou du code
+    // lancé (fenetre: true dans principal/agent.js)
     demander: async (infos) => {
       if (signal?.aborted) return false;
-      const accord = await uiFenetres.demander(infos);
+      const accord = infos?.fenetre === true ? await uiFenetres.demander(infos) : await demanderAccordChat(infos, { requeteId, signal });
       return !signal?.aborted && accord;
     },
     choisirExecutable: async (infos) => {
@@ -224,6 +239,8 @@ function contexteAgent({ prof, fournisseurId, liensDonnes = [], documentsJoints 
     reglages: () => readJson('settings.json', {}),
     dossierDocuments: DOSSIER_DOCUMENTS(), ui, prof, liensDonnes, documentsJoints, signal, maxExtrait,
     fournisseurLocal: !config || config.type === 'ollama' || HOTES_LOCAUX.includes(hote(config.baseUrl)), nomFournisseur: config?.nom,
+    // Connecteurs : leurs secrets (adresse d'agenda, mot de passe de mail) sont chiffrés dans settings.json
+    dechiffrer: (valeur) => dechiffrer(valeur, 'connecteur'),
   };
 }
 
@@ -254,6 +271,38 @@ function terminerConfirmation(id, ok, annulee = false) {
   demande.resolve(ok === true && !demande.signal?.aborted);
   afficherConfirmationSuivante();
 }
+
+// Les accords du chat dans la conversation (une carte sous la réponse) : une demande à la fois par réponse, identifiée
+// par un numéro que seul ce processus attribue. Une réponse arrêtée, ou une fenêtre fermée, vaut refus.
+const accordsChat = new Map();
+let prochainAccordChat = 1;
+const TEXTE_ACCORD = (t, max) => String(t || '').slice(0, max);
+function demanderAccordChat(infos, { requeteId, signal } = {}) {
+  if (signal?.aborted || !win || win.isDestroyed()) return Promise.resolve(false);
+  const id = prochainAccordChat++;
+  return new Promise((resolve) => {
+    const finir = (ok, annulee = false) => {
+      if (!accordsChat.has(id)) return;
+      accordsChat.delete(id);
+      signal?.removeEventListener('abort', annuler);
+      if (annulee && win && !win.isDestroyed()) win.webContents.send('chat-accord-annule', { id });
+      resolve(ok === true && !signal?.aborted);
+    };
+    const annuler = () => finir(false, true);
+    accordsChat.set(id, finir);
+    signal?.addEventListener('abort', annuler, { once: true });
+    win.webContents.send('chat-accord', {
+      id, requeteId, attention: infos.attention === true,
+      titre: TEXTE_ACCORD(infos.titre, 120), message: TEXTE_ACCORD(infos.message, 600), detail: TEXTE_ACCORD(infos.detail, 1200),
+      accepter: TEXTE_ACCORD(infos.accepter || 'Autoriser', 40), refuser: TEXTE_ACCORD(infos.refuser || 'Refuser', 40),
+    });
+  });
+}
+// Seul un numéro en attente est accepté ; ok doit être exactement true pour autoriser
+ipcMain.on('chat-accord-reponse', (_e, { id, ok } = {}) => {
+  const finir = accordsChat.get(Number(id));
+  if (finir) finir(ok === true);
+});
 
 ipcMain.on('confirm-write-reply', (_e, { id, ok }) => {
   if (id === confirmationAffichee) terminerConfirmation(id, ok);
@@ -379,22 +428,26 @@ try {
       // ~15 s). On attend donc qu'il finisse : il lit les mêmes consignes, et la réponse profite de son cache.
       if (!LEGERE) prechauffage?.arret.abort();
       libererOllama = await fileOllama.prendre({ signal: controller.signal,
-        onAttente: () => envoiChat('chat-etat', { etat: 'attente-ollama' }) });
+        onAttente: (avant) => envoiChat('chat-etat', { etat: 'attente-ollama', avant }) });
       controller.signal.throwIfAborted();
       envoiChat('chat-etat', { etat: 'generation' });
     }
     const { fini } = await discuter({
       messages, modele: model, envoyer, limites, ctx,
-      options: { projet: !!projetInitial, documents: documentsJoints.size > 0, connecteur: !!readJson('settings.json', {}).adresseMcp,
+      options: { projet: !!projetInitial, documents: documentsJoints.size > 0, connecteur: !!readJson('settings.json', {}).adresseMcp, connecteurs: connecteursActifs(readJson('settings.json', {})),
         // Mode Réflexion choisi dans le chat : option du transport Ollama seulement (les fournisseurs en ligne
         // gardent leur comportement inchangé). Les chantiers n'ont pas accès à cette option.
         ...(config.type === 'ollama' || config.distant ? { onStatistiques: (mesure) => statistiquesOllama.push(mesure) } : {}),
         ...((config.type === 'ollama' || config.distant) && reflexion === true ? { reflexion: true } : {}),
+        // La réflexion du modèle (Réflexion activée), affichée repliée au-dessus de la réponse
+        onReflexion: (text) => envoiChat('chat-reflexion', { text }),
       },
       ev: {
         morceau: (text) => envoiChat('chat-chunk', { text }),
         annuler: (length) => envoiChat('chat-undo', { length }),
         outil: (name, args) => { nombreOutils++; envoiChat('chat-tool', { name, args }); },
+        // Un extrait du résultat, pour dérouler la ligne du journal (seulement affiché, jamais renvoyé au modèle)
+        resultatOutil: (name, result) => { const apercu = apercuResultat(name, {}, result); if (apercu) envoiChat('chat-detail', { name, apercu }); },
         action: (action) => envoiChat('chat-action', { action }),
         // Une étiquette pendant que l'app attend la fin de la limite par minute
         pause: (secondes) => envoiChat('chat-tool', { name: 'pause', args: { secondes } }),
@@ -403,7 +456,8 @@ try {
     // Toutes les étapes utilisées sans réponse finale : l'utilisateur le voit, au lieu d'une réponse qui s'arrête sans rien dire
     if (!fini) event.sender.send('chat-tool', { id, name: 'limite', args: { etapes: MAX_STEPS } });
     rapporterCopie();
-    event.sender.send('chat-done', { id, statistiquesOllama, nombreOutils });
+    const reglageGpu = config.type === 'ollama' ? await ajusterCouches(model, statistiquesOllama) : null;
+    event.sender.send('chat-done', { id, statistiquesOllama, nombreOutils, ...(reglageGpu ? { reglageGpu } : {}) });
   } catch (err) {
     rapporterCopie();
     if (err.name === 'AbortError') event.sender.send('chat-done', { id, interrompu: true });
@@ -752,11 +806,98 @@ ipcMain.handle('arriere-plan-regler', (_e, actif) => {
 
 // Recherche sur internet : son propre SearXNG (réglage « rechercheUrl »), essayé avant d'être enregistré.
 // Vide : DuckDuckGo, comme avant.
-ipcMain.handle('recherche-etat', () => ({ url: readJson('settings.json', {}).rechercheUrl || '' }));
+ipcMain.handle('recherche-etat', () => {
+  const { rechercheUrl = '', moteurRecherche } = readJson('settings.json', {});
+  return { url: rechercheUrl, moteur: moteurRecherche || (rechercheUrl ? 'searxng' : 'duckduckgo') };
+});
+// Le moteur choisi d'un clic (tuiles de Réglages › Outils). SearXNG demande d'abord son adresse (recherche-regler).
+ipcMain.handle('recherche-moteur', (_e, moteur) => {
+  if (!['duckduckgo', 'searxng', 'wikipedia'].includes(moteur)) return { ok: false, erreur: 'Moteur inconnu.' };
+  const reglages = readJson('settings.json', {});
+  if (moteur === 'searxng' && !reglages.rechercheUrl) return { ok: false, erreur: 'Entre d’abord l’adresse de ton SearXNG.' };
+  writeJson('settings.json', { ...reglages, moteurRecherche: moteur });
+  return { ok: true, moteur };
+});
+// ---------- Connecteurs de Réglages › Outils (principal/connecteurs.js) ----------
+// L'interface ne reçoit jamais un secret, et n'envoie jamais un chemin : dossiers et fichiers se choisissent ici.
+const lireConnecteurs = () => readJson('settings.json', {}).connecteurs || {};
+function ecrireConnecteur(id, valeur) {
+  const reglages = readJson('settings.json', {});
+  const connecteurs = { ...(reglages.connecteurs || {}) };
+  if (valeur) connecteurs[id] = valeur; else delete connecteurs[id];
+  writeJson('settings.json', { ...reglages, connecteurs });
+}
+ipcMain.handle('connecteurs-etat', () => {
+  const c = lireConnecteurs();
+  const actifs = connecteursActifs(readJson('settings.json', {}));
+  return {
+    notes: { actif: actifs.notes, dossier: c.notes?.dossier ? path.basename(c.notes.dossier) : '' },
+    agenda: { actif: actifs.agenda, source: c.agenda?.fichier ? path.basename(c.agenda.fichier) : c.agenda?.adresseChiffree ? 'adresse' : '' },
+    mail: { actif: actifs.mail, utilisateur: c.mail?.utilisateur || '', serveur: c.mail?.serveur || '' },
+    presetsMail: Object.fromEntries(Object.entries(require('./principal/mail').PRESETS_MAIL).map(([id, p]) => [id, { nom: p.nom, aide: p.aide }])),
+  };
+});
+async function secretChiffre(valeur) {
+  const etat = await etatChiffrement();
+  if (!etat.dispo) throw new Error(etat.raison);
+  return chiffrer(valeur);
+}
+ipcMain.handle('connecteur-brancher', async (_e, id, valeurs = {}) => {
+  try {
+    if (id === 'notes') {
+      const { canceled, filePaths } = await dialog.showOpenDialog(win, { title: 'Choisir ton dossier de notes', properties: ['openDirectory'] });
+      if (canceled || !filePaths[0]) return { ok: false, annule: true };
+      ecrireConnecteur('notes', { actif: true, dossier: path.resolve(filePaths[0]) });
+      return { ok: true, message: 'Dossier branché.' };
+    }
+    if (id === 'agenda') {
+      const agenda = require('./principal/agenda');
+      if (valeurs.fichier === true) {
+        const { canceled, filePaths } = await dialog.showOpenDialog(win, { title: 'Choisir un agenda (.ics)', properties: ['openFile'], filters: [{ name: 'Agenda', extensions: ['ics'] }] });
+        if (canceled || !filePaths[0]) return { ok: false, annule: true };
+        const texte = await agenda.texteAgenda({ fichier: filePaths[0] }, {});
+        if (!/BEGIN:VCALENDAR/i.test(texte)) return { ok: false, erreur: "Ce fichier n'est pas un agenda iCal." };
+        ecrireConnecteur('agenda', { actif: true, fichier: path.resolve(filePaths[0]) });
+        return { ok: true, message: `Agenda « ${path.basename(filePaths[0])} » branché.` };
+      }
+      const adresse = agenda.adresseAgenda(valeurs.adresse);
+      if (!adresse) return { ok: false, erreur: "Colle l'adresse iCal complète (elle commence par https:// ou webcal://)." };
+      const texte = await agenda.texteAgenda({ adresseChiffree: 'x' }, { dechiffrer: async () => adresse });
+      if (!/BEGIN:VCALENDAR/i.test(texte)) return { ok: false, erreur: "Ce qui est à cette adresse n'est pas un agenda iCal." };
+      ecrireConnecteur('agenda', { actif: true, adresseChiffree: await secretChiffre(adresse) });
+      return { ok: true, message: `Agenda branché (${(texte.match(/BEGIN:VEVENT/gi) || []).length} événements).` };
+    }
+    if (id === 'mail') {
+      const mail = require('./principal/mail');
+      const serveur = mail.serveurMail(mail.PRESETS_MAIL[valeurs.preset]?.serveur || valeurs.serveur);
+      const utilisateur = String(valeurs.utilisateur || '').trim();
+      const motDePasse = String(valeurs.motDePasse || '').replace(/\s+/g, ''); // Google affiche le sien en groupes de 4
+      if (!serveur) return { ok: false, erreur: 'Choisis ta messagerie, ou entre le serveur IMAP (par exemple imap.exemple.fr).' };
+      if (!/^[^\s@]+@[^\s@]+$/.test(utilisateur) || !motDePasse) return { ok: false, erreur: 'Entre ton adresse mail et ton mot de passe d’application.' };
+      try { await mail.essayerBoite({ serveur, utilisateur }, { motDePasse }); }
+      catch (err) {
+        // Gmail refuse le mot de passe habituel : il veut un mot de passe d'application, qui n'existe qu'avec la validation en deux étapes
+        if (serveur === 'imap.gmail.com' && /AUTHENTICATIONFAILED|Invalid credentials/i.test(err.message)) {
+          return { ok: false, erreur: 'Gmail refuse ce mot de passe. Il faut un mot de passe d’application de 16 lettres, pas ton mot de passe Google : active la validation en deux étapes, puis crée-le sur myaccount.google.com/apppasswords (nom : Cat Ai) et colle-le ici.' };
+        }
+        throw err;
+      }
+      ecrireConnecteur('mail', { actif: true, serveur, utilisateur, motDePasseChiffre: await secretChiffre(motDePasse) });
+      return { ok: true, message: `Boîte ${utilisateur} branchée, en lecture seule.` };
+    }
+    return { ok: false, erreur: 'Connecteur inconnu.' };
+  } catch (err) { return { ok: false, erreur: err.message }; }
+});
+ipcMain.handle('connecteur-debrancher', (_e, id) => {
+  if (!['notes', 'agenda', 'mail'].includes(id)) return { ok: false };
+  ecrireConnecteur(id, null); // les secrets partent avec
+  return { ok: true };
+});
+
 ipcMain.handle('recherche-regler', async (_e, texte) => {
   const brut = String(texte || '').trim();
   if (!brut) {
-    const { rechercheUrl, ...reste } = readJson('settings.json', {});
+    const { rechercheUrl, moteurRecherche, ...reste } = readJson('settings.json', {});
     writeJson('settings.json', reste);
     return { ok: true, url: '', message: 'Le chat cherche avec DuckDuckGo.' };
   }
@@ -764,7 +905,7 @@ ipcMain.handle('recherche-regler', async (_e, texte) => {
   if (!base) return { ok: false, erreur: 'Adresse refusée : http seulement à la maison ou par Tailscale (100.…), sinon https.' };
   try {
     const resultats = await chercherSearxng(base, 'Cat Ai', AbortSignal.timeout(8000));
-    writeJson('settings.json', { ...readJson('settings.json', {}), rechercheUrl: base });
+    writeJson('settings.json', { ...readJson('settings.json', {}), rechercheUrl: base, moteurRecherche: 'searxng' });
     return { ok: true, url: base, message: `SearXNG répond (${resultats.length} résultat${resultats.length > 1 ? 's' : ''} pour un essai) : le chat cherche avec lui.` };
   } catch (err) {
     return { ok: false, erreur: /403|format/i.test(err.message) ? "SearXNG répond, mais refuse le format JSON : ajoute « json » dans search.formats de son settings.yml." : "SearXNG ne répond pas à cette adresse : vérifie qu'il tourne, et que Tailscale est connecté." };
@@ -973,7 +1114,7 @@ let prechauffage = null; // { corps, debut, promesse } pendant qu'Ollama lit
 function prechaufferOllama({ modele, consignes, contexteProjet = '', prof, memoireVerifiee = false }) {
   if (chantierEnCours) return false;
   // Petite machine : mêmes consignes allégées et mêmes outils que l'envoi (principal/envoi.js), sinon le cache ne sert à rien
-  const outils = outilsPour({ prof, projet: !!projectDir, documents: false, connecteur: !!readJson('settings.json', {}).adresseMcp, legere: LEGERE });
+  const outils = outilsPour({ prof, projet: !!projectDir, documents: false, connecteur: !!readJson('settings.json', {}).adresseMcp, connecteurs: connecteursActifs(readJson('settings.json', {})), legere: LEGERE });
   let messages;
   try { messages = compacter([{ role: 'system', content: consignes }, { role: 'system', name: 'contexte_projet', content: contexteProjet }], LIMITES_OLLAMA.total); }
   catch { return false; } // Le préchauffage est facultatif ; l'envoi affichera le diagnostic.
@@ -1174,6 +1315,72 @@ ipcMain.handle('equipe-remettre', () => changerEquipe(() => {
   return { equipe };
 }));
 
+// ---------- Mises à jour d'Ollama et des modèles (principal/maj-ollama.js), proposées dans Réglages › Cerveau ----------
+async function versionOllama() {
+  try { return (await (await fetch(`${OLLAMA}/api/version`, { signal: AbortSignal.timeout(3000) })).json()).version || null; }
+  catch { return null; }
+}
+// PowerShell lit le fichier par une variable d'environnement : son chemin n'est jamais collé dans la commande
+function powershell(commande, fichier) {
+  return new Promise((resolve, reject) => {
+    const p = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', commande], {
+      windowsHide: true, env: { ...process.env, CATAI_FICHIER: fichier }, stdio: ['ignore', 'pipe', 'ignore'],
+    });
+    let sortie = '';
+    p.stdout.on('data', (d) => { sortie += d; });
+    p.once('error', reject);
+    p.once('close', (code) => (code === 0 ? resolve(sortie.trim()) : reject(new Error(`PowerShell : ${code}`))));
+  });
+}
+const DOSSIER_MAJ_OLLAMA = () => path.join(process.env.LOCALAPPDATA || '', 'Ollama', 'updates_v2');
+async function installateurOllamaPret() {
+  if (process.platform !== 'win32') return { version: await versionOllama(), pret: null };
+  const version = await versionOllama();
+  const pret = await majOllama.installateurPret({
+    dossier: DOSSIER_MAJ_OLLAMA(), versionActuelle: version,
+    lireVersion: (f) => powershell('(Get-Item -LiteralPath $env:CATAI_FICHIER).VersionInfo.ProductVersion', f),
+  });
+  return { version, pret };
+}
+ipcMain.handle('ollama-maj-etat', async () => {
+  const { version, pret } = await installateurOllamaPret();
+  return { version, nouvelle: pret?.version || null };
+});
+let installationMajOllama = false;
+ipcMain.handle('ollama-maj-installer', async () => {
+  if (process.platform !== 'win32') return { ok: false, erreur: 'Sur ce système, mets Ollama à jour avec son script d’installation.' };
+  if (installationMajOllama) return { ok: false, erreur: 'La mise à jour est déjà en cours.' };
+  if (fileOllama.occupee) return { ok: false, erreur: 'Attends la fin de la réponse en cours.' };
+  installationMajOllama = true;
+  // La file d'Ollama est prise pendant l'installation : un message envoyé entre-temps attend son tour
+  const liberer = await fileOllama.prendre({});
+  try {
+    // Le fichier est retrouvé ici, jamais reçu de l'interface
+    const { pret } = await installateurOllamaPret();
+    if (!pret) return { ok: false, erreur: 'Aucune nouvelle version d’Ollama n’est prête.' };
+    const signature = await powershell('$s = Get-AuthenticodeSignature -LiteralPath $env:CATAI_FICHIER; "$($s.Status)|$($s.SignerCertificate.Subject)"', pret.fichier).catch(() => '');
+    if (!majOllama.signatureOllama(signature)) return { ok: false, erreur: 'L’installateur d’Ollama n’est pas signé par Ollama : il n’a pas été lancé.' };
+    for (const nom of ['ollama app.exe', 'ollama.exe']) {
+      await new Promise((r) => spawn('taskkill', ['/IM', nom, '/F'], { windowsHide: true, stdio: 'ignore' }).once('close', r).once('error', r));
+    }
+    // L'installateur relance Ollama lui-même à la fin ; il est détaché pour ne pas rester lié à Cat Ai
+    spawn(pret.fichier, ['/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CLOSEAPPLICATIONS'], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+    for (let i = 0; i < 90; i++) {
+      await new Promise((r) => setTimeout(r, 2000));
+      const version = await versionOllama();
+      if (version && majOllama.comparerVersions(version, pret.version) >= 0) return { ok: true, version };
+    }
+    return { ok: false, erreur: 'Ollama n’a pas redémarré après la mise à jour. Relance-le depuis le menu Démarrer.' };
+  } finally { installationMajOllama = false; liberer(); }
+});
+// Les modèles installés ont-ils une version plus récente sur le registre d'Ollama ? (seulement sur demande)
+ipcMain.handle('modeles-verifier-maj', async () => {
+  try {
+    const { models = [] } = await (await fetch(`${OLLAMA}/api/tags`, { signal: AbortSignal.timeout(5000) })).json();
+    return { ok: true, modeles: await majOllama.modelesAMettreAJour(models.filter((m) => !m.remote_host), { fetch }) };
+  } catch (err) { return { ok: false, erreur: `Ollama ne répond pas (${err.message}).` }; }
+});
+
 ipcMain.handle('ollama-telecharger', async (event, modele) => {
   if (!/^[\w.-]+(:[\w.-]+)?$/.test(String(modele))) return { ok: false, erreur: 'Nom de modèle invalide.' };
   if (/[-:]cloud(?:$|-)/i.test(modele)) return { ok: false, erreur: 'Choisis une variante locale d’Ollama.' };
@@ -1192,6 +1399,7 @@ ipcMain.handle('ollama-telecharger', async (event, modele) => {
         event.sender.send('ollama-progression', { statut: d.status, fait: d.completed, total: d.total });
       }
     }
+    reglageCouches.oublier(modele);
     return { ok: true };
   } catch (err) {
     return { ok: false, erreur: err.message };
@@ -1310,7 +1518,13 @@ ipcMain.handle('get-project', () => {
 });
 
 // ---------- Mémoire et conversations ----------
-ipcMain.handle('load-memory', () => readJson('memory.json', []));
+ipcMain.handle('load-memory', () => lireMemoire(dossierApp()));
+// Ouvrir catai.md dans l'éditeur de texte du système (il est créé s'il n'existe pas encore)
+ipcMain.handle('memoire-ouvrir-fichier', async () => {
+  lireMemoire(dossierApp());
+  const erreur = await shell.openPath(path.join(dossierApp(), FICHIER_MEMOIRE));
+  return erreur ? { ok: false, erreur } : { ok: true };
+});
 // Touches personnelles (suggestions, répliques, origine du chat) : seulement sur le PC de celui qui écrit perso.json
 ipcMain.handle('perso', () => {
   const perso = readJson('perso.json', {});
@@ -1320,7 +1534,7 @@ ipcMain.handle('perso', () => {
 ipcMain.handle('memoire-demande', async (_e, texte) => {
   const fait = demandeMemoire(texte);
   if (!fait) return { traitee: false };
-  const proposition = ajouterFait(readJson('memory.json', []), fait);
+  const proposition = ajouterFait(lireMemoire(dossierApp()), fait);
   if (proposition.erreur) return { traitee: true, message: proposition.erreur };
   const { response } = await dialog.showMessageBox(win, {
     type: 'question', title: 'Ajouter à la mémoire',
@@ -1328,18 +1542,90 @@ ipcMain.handle('memoire-demande', async (_e, texte) => {
     message: 'Enregistrer ce souvenir pour les prochaines discussions ?', detail: proposition.fait,
   });
   if (response !== 1) return { traitee: true, message: 'Souvenir refusé.' };
-  const ajout = ajouterFait(readJson('memory.json', []), proposition.fait);
+  const ajout = ajouterFait(lireMemoire(dossierApp()), proposition.fait);
   if (ajout.erreur) return { traitee: true, message: ajout.erreur };
-  if (writeJson('memory.json', ajout.memoire) === false) return { traitee: true, message: 'Impossible d’enregistrer le souvenir.' };
+  if (ecrireMemoire(dossierApp(), ajout.memoire) === null) return { traitee: true, message: 'Impossible d’enregistrer le souvenir.' };
   win.webContents.send('memory-changed', ajout.memoire);
   win.webContents.send('memoire-ajout', { fait: ajout.fait, remplace: ajout.remplace || null });
   return { traitee: true, message: 'Souvenir enregistré : « ' + ajout.fait + ' ».' };
 });
-ipcMain.handle('save-memory', (_e, memory) => {
-  const propre = nettoyerMemoire(memory);
-  writeJson('memory.json', propre);
-  return propre;
+// Une fiche de révision téléchargée : l'utilisateur choisit où, en Markdown (le texte tel quel) ou en PDF (fabriqué
+// dans une fenêtre invisible où JavaScript est coupé ; le HTML vient de l'interface, déjà nettoyé par DOMPurify)
+ipcMain.handle('fiche-enregistrer', async (_e, { format, titre, markdown, html } = {}) => {
+  const pdf = format === 'pdf';
+  const md = String(markdown || '');
+  const corps = String(html || '');
+  if (!md.trim() || md.length > 400000 || corps.length > 800000) return { ok: false, erreur: 'Cette fiche est vide ou trop longue.' };
+  const choix = await dialog.showSaveDialog(win, {
+    title: 'Enregistrer la fiche de révision',
+    defaultPath: path.join(app.getPath('documents'), nomFichier(titre, pdf ? 'pdf' : 'md')),
+    filters: [pdf ? { name: 'PDF', extensions: ['pdf'] } : { name: 'Markdown', extensions: ['md'] }],
+  });
+  if (choix.canceled || !choix.filePath) return { ok: false, annule: true };
+  try {
+    if (!pdf) {
+      fs.writeFileSync(choix.filePath, md.endsWith('\n') ? md : md + '\n');
+      return { ok: true, chemin: choix.filePath };
+    }
+    const fenetre = new BrowserWindow({ show: false, webPreferences: { javascript: false, sandbox: true, contextIsolation: true, nodeIntegration: false } });
+    try {
+      fenetre.webContents.on('will-navigate', (e) => e.preventDefault());
+      fenetre.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+      const page = pageFiche(String(titre || 'Fiche de révision').slice(0, 120), corps, policesIntegrees(path.join(__dirname, 'fonts')));
+      await fenetre.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(page));
+      fs.writeFileSync(choix.filePath, await fenetre.webContents.printToPDF({ printBackground: true, preferCSSPageSize: true }));
+    } finally { fenetre.destroy(); }
+    return { ok: true, chemin: choix.filePath };
+  } catch (err) {
+    return { ok: false, erreur: `La fiche n'a pas pu être enregistrée : ${err.message}` };
+  }
 });
+
+// Le carnet de révision (principal/revisions.js) : chaque réponse à un QCM y est notée, /reviser en tire les questions du jour
+ipcMain.handle('revision-noter', (_e, { question, juste } = {}) => {
+  writeJson('revisions.json', noterReponse(readJson('revisions.json', []), question, juste === true));
+  return resumeCarnet(readJson('revisions.json', []));
+});
+// Révisions + agenda (principal/planning.js) : les contrôles de l'agenda branché, gardés 15 min (pas de
+// téléchargement de l'agenda à chaque passage sur l'accueil). null : pas d'agenda branché ou illisible.
+let controlesEnCache = { quand: 0, cle: '', controles: null };
+async function controlesDeLAgenda({ forcer = false } = {}) {
+  const reglage = readJson('settings.json', {}).connecteurs?.agenda;
+  if (!connecteursActifs(readJson('settings.json', {})).agenda) return null;
+  const cle = JSON.stringify(reglage);
+  if (!forcer && controlesEnCache.cle === cle && Date.now() - controlesEnCache.quand < 15 * 60 * 1000) return controlesEnCache.controles;
+  try {
+    const agenda = require('./principal/agenda');
+    const texte = await agenda.texteAgenda(reglage, { dechiffrer: (v) => dechiffrer(v, 'connecteur') });
+    const aujourdhui = new Date(); aujourdhui.setHours(0, 0, 0, 0);
+    const fin = new Date(aujourdhui); fin.setDate(fin.getDate() + 23);
+    const controles = require('./principal/planning').controlesAVenir(agenda.occurrences(agenda.evenementsIcs(texte), aujourdhui, fin), new Date());
+    controlesEnCache = { quand: Date.now(), cle, controles };
+    return controles;
+  } catch { return null; }
+}
+ipcMain.handle('planning-revisions', async (_e, { forcer = false } = {}) => {
+  const controles = await controlesDeLAgenda({ forcer: forcer === true });
+  if (!controles) return { agenda: false };
+  const plan = require('./principal/planning');
+  const p = plan.planning(controles, new Date());
+  const versInterface = (s) => ({ ...s, controle: s.controle?.toISOString?.() });
+  return {
+    agenda: true,
+    controles: controles.map((c) => ({ ...c, date: c.date.toISOString() })),
+    aujourdhui: plan.seancesDuJour(p, new Date()).map(versInterface),
+    texte: plan.presenterPlanning(p, controles),
+  };
+});
+ipcMain.handle('revisions-a-revoir', async () => {
+  const carnet = readJson('revisions.json', []);
+  // Un contrôle proche dans l'agenda : les questions de sa matière passent d'abord
+  const controles = await controlesDeLAgenda().catch(() => null);
+  const fiches = controles?.length ? require('./principal/planning').revisionsPourControles(carnet, controles) : aReviser(carnet);
+  return { bloc: qcmDeRevision(fiches), resume: resumeCarnet(carnet), matiere: controles?.find((c) => c.dans <= 7)?.matiere || '' };
+});
+
+ipcMain.handle('save-memory', (_e, memory) => ecrireMemoire(dossierApp(), memory) ?? nettoyerMemoire(memory));
 ipcMain.handle('load-convs', () => readJson('conversations.json', []));
 ipcMain.handle('save-convs', (_e, convs) => writeJson('conversations.json', convs));
 ipcMain.handle('alertes-stockage', () => prendreAlertes());

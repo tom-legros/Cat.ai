@@ -18,6 +18,13 @@ contextBridge.exposeInMainWorld('api', {
   onTool: (cb) => ipcRenderer.on('chat-tool', (_e, d) => cb(d)),
   // Résumé d'une action terminée (« a lu main.js »), gardé dans l'historique de la discussion
   onAction: (cb) => ipcRenderer.on('chat-action', (_e, d) => cb(d)),
+  // L'extrait du résultat d'un outil, et la réflexion du modèle : pour les dérouler dans la réponse
+  onDetail: (cb) => ipcRenderer.on('chat-detail', (_e, d) => cb(d)),
+  // Les accords du chat, montrés dans la conversation
+  onAccordChat: (cb) => ipcRenderer.on('chat-accord', (_e, d) => cb(d)),
+  onAccordChatAnnule: (cb) => ipcRenderer.on('chat-accord-annule', (_e, d) => cb(d)),
+  repondreAccordChat: (id, ok) => ipcRenderer.send('chat-accord-reponse', { id, ok: ok === true }),
+  onReflexion: (cb) => ipcRenderer.on('chat-reflexion', (_e, d) => cb(d)),
   onDone: (cb) => ipcRenderer.on('chat-done', (_e, d) => cb(d)),
   onError: (cb) => ipcRenderer.on('chat-error', (_e, d) => cb(d)),
   // Mode Auto : la copie de travail de l'agent (créée, ou ses changements à la fin d'une réponse)
@@ -58,6 +65,10 @@ contextBridge.exposeInMainWorld('api', {
   // Bouton Terminal : ouvre catai (le CLI) dans une console
   ouvrirTerminal: () => ipcRenderer.invoke('ouvrir-terminal'),
   rechercheEtat: () => ipcRenderer.invoke('recherche-etat'),
+  rechercheMoteur: (moteur) => ipcRenderer.invoke('recherche-moteur', String(moteur)),
+  connecteursEtat: () => ipcRenderer.invoke('connecteurs-etat'),
+  connecteurBrancher: (id, valeurs) => ipcRenderer.invoke('connecteur-brancher', String(id), valeurs && typeof valeurs === 'object' ? { ...valeurs } : {}),
+  connecteurDebrancher: (id) => ipcRenderer.invoke('connecteur-debrancher', String(id)),
   rechercheRegler: (url) => ipcRenderer.invoke('recherche-regler', String(url ?? '')),
   arrierePlanEtat: () => ipcRenderer.invoke('arriere-plan-etat'),
   arrierePlanRegler: (actif) => ipcRenderer.invoke('arriere-plan-regler', !!actif),
@@ -83,6 +94,9 @@ contextBridge.exposeInMainWorld('api', {
   // Accueil du premier lancement : où en est Ollama, et téléchargement d'un modèle avec sa progression
   etatOllama: () => ipcRenderer.invoke('etat-ollama'),
   telechargerModele: (modele) => ipcRenderer.invoke('ollama-telecharger', modele),
+  etatMajOllama: () => ipcRenderer.invoke('ollama-maj-etat'),
+  installerMajOllama: () => ipcRenderer.invoke('ollama-maj-installer'),
+  verifierMajModeles: () => ipcRenderer.invoke('modeles-verifier-maj'),
   prechaufferOllama: (choix) => ipcRenderer.invoke('ollama-prechauffer', choix),
   etatPrechauffage: () => ipcRenderer.invoke('etat-prechauffage'),
   onPrechauffage: (cb) => ipcRenderer.on('prechauffage', (_e, etat) => cb(etat)),
@@ -118,6 +132,13 @@ contextBridge.exposeInMainWorld('api', {
   installerMiseAJour: () => ipcRenderer.invoke('maj-installer'),
   loadMemory: () => ipcRenderer.invoke('load-memory'),
   saveMemory: (m) => ipcRenderer.invoke('save-memory', m),
+  ouvrirFichierMemoire: () => ipcRenderer.invoke('memoire-ouvrir-fichier'),
+  // Carnet de révision : noter une réponse de QCM, tirer les questions du jour
+  revisionNoter: (question, juste) => ipcRenderer.invoke('revision-noter', { question, juste }),
+  revisionsARevoir: () => ipcRenderer.invoke('revisions-a-revoir'),
+  planningRevisions: (options) => ipcRenderer.invoke('planning-revisions', { forcer: options?.forcer === true }),
+  // Une fiche de révision à télécharger (format : 'pdf' ou 'md')
+  ficheEnregistrer: (fiche) => ipcRenderer.invoke('fiche-enregistrer', fiche),
   onMemoryChanged: (cb) => ipcRenderer.on('memory-changed', (_e, m) => cb(m)),
   // Le chat vient de retenir un fait tout seul : { fait, remplace }
   onMemoireAjout: (cb) => ipcRenderer.on('memoire-ajout', (_e, ajout) => cb(ajout)),

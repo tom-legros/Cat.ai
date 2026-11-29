@@ -24,7 +24,7 @@ function allegerConsignes(texte, { documents = false } = {}) {
         if (RETIRES.some((r) => r.test(ligne))) return [];
         // La dernière ligne change après le premier échange (saluer ou non) : tout ce qui la suit devrait être relu.
         // Une seule ligne, la même à chaque tour, garde les consignes identiques et réutilisables par le cache.
-        if (/^(Au premier échange, tu peux saluer|Cette discussion est déjà entamée)/.test(ligne)) return [SALUT_STABLE];
+        if (/^(Au premier échange, si |Cette discussion est déjà entamée)/.test(ligne)) return [SALUT_STABLE];
         if (/^Tu ne sais écrire que du texte/.test(ligne)) return ["Tu ne sais écrire que du texte : tu ne peux ni créer ni modifier d'image, de vidéo ou de son."];
         if (/^Quand un document est joint/.test(ligne)) return documents ? [ligne] : [];
         // Chaque mot coûte ~0,1 s sur le processeur : des réponses courtes par défaut

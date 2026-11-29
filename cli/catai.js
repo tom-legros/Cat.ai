@@ -23,10 +23,15 @@ const readline = require('readline');
 const { spawn } = require('child_process');
 const { structuredPatch } = require('diff');
 const racine = path.join(__dirname, '..');
-const { configurerStockage, readJson } = require(path.join(racine, 'principal/stockage'));
+const { configurerStockage, readJson, writeJson } = require(path.join(racine, 'principal/stockage'));
+// Couches sur la carte graphique (principal/couches-gpu.js), prêt une fois le dossier des données connu
+let reglageCouches = null;
+const { lireMemoire } = require(path.join(racine, 'principal/memoire-md'));
 const { listFiles, fichiersCites, contenuJoint } = require(path.join(racine, 'principal/fichiers'));
 const { LIMITES_OLLAMA, MAX_JOINT, raccourcir, listeCourte, limitesTaille } = require(path.join(racine, 'principal/taille'));
-const { OLLAMA, envoyerOllama, langueProbable } = require(path.join(racine, 'principal/envoi'));
+const { OLLAMA, envoyerOllama, langueProbable, reglerCouchesGpu } = require(path.join(racine, 'principal/envoi'));
+const { creerReglage } = require(path.join(racine, 'principal/couches-gpu'));
+const { connecteursActifs } = require(path.join(racine, 'principal/connecteurs'));
 const { discuter } = require(path.join(racine, 'principal/agent'));
 const { lireReglagesFournisseurs, infosFournisseur, listerModeles, FOURNISSEURS_DE_BASE } = require(path.join(racine, 'principal/fournisseurs'));
 const { equipeDepuis } = require(path.join(racine, 'principal/equipe'));
@@ -79,17 +84,24 @@ function lireOptions(argv) {
 
 // ---------- Les consignes, les mêmes que dans l'app ----------
 // interface/personnalite.js est écrit pour la page de l'app : on l'exécute à part, avec ce qu'il attend d'elle
+// Dans un terminal, pas de QCM à boutons (retour de test : peu pratique) : des questions en texte, les réponses à la fin
+const CONSIGNE_TERMINAL = "Tu es dans un terminal : n'écris jamais de bloc ```qcm ni ```choix. Pour interroger l'utilisateur, écris 3 à 5 questions numérotées en texte, puis les réponses à la fin sous « Réponses ». Pour le faire choisir, une liste numérotée.";
+
+// Le même rappel que l'app après la question (recherche, définition, réviser sans sujet), donné par personnalite.js
+let rappelDeLApp = () => null;
+
 function consignes({ prof, dossier, modele, fournisseur = 'ollama' }) {
   const settings = readJson('settings.json', {});
   const config = infosFournisseur(fournisseur) || { nom: 'Ollama', type: 'ollama' };
   const ctx = {
-    prenom: settings.prenom || '', perso: {}, project: dossier, prof, memory: readJson('memory.json', []), knownProjects: [],
+    prenom: settings.prenom || '', perso: {}, project: dossier, prof, memory: lireMemoire(dossierDonnees()), knownProjects: [],
     modelSel: { value: modele }, fournisseurActif: () => config, fournisseurLocal: () => estLocal(config),
     messagesEnvoyes: 1, auHasard: (l) => l[0],
   };
   vm.createContext(ctx);
-  vm.runInContext(`${fs.readFileSync(path.join(racine, 'interface/personnalite.js'), 'utf8')}\n;globalThis.__consignes = systemPrompt();`, ctx);
-  return ctx.__consignes;
+  vm.runInContext(`${fs.readFileSync(path.join(racine, 'interface/personnalite.js'), 'utf8')}\n;globalThis.__consignes = systemPrompt(); globalThis.__rappel = rappelRecherche;`, ctx);
+  rappelDeLApp = ctx.__rappel;
+  return `${ctx.__consignes}\n\n${CONSIGNE_TERMINAL}`;
 }
 
 const estLocal = (config) => !config || config.type === 'ollama' || HOTES_LOCAUX.includes(hote(config.baseUrl));
@@ -130,6 +142,9 @@ function envoyeurParApp(fournisseurId) {
 }
 
 // Comme l'app : la liste des fichiers du dossier, et le contenu de ceux que la question cite
+// La date du jour, comme dans l'app (phraseDate de interface/personnalite.js)
+const phraseDate = (d = new Date()) => `Nous sommes le ${d.toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}.`;
+
 function infosProjet(dossier, question) {
   const fichiers = listFiles(dossier);
   let place = MAX_JOINT;
@@ -247,6 +262,10 @@ const ETIQUETTES = {
   refus: (a) => `écriture refusée : ${a.chemin}`,
   'refus-lecture': (a) => `lecture refusée : ${a.chemin}`,
   'refus-page': (a) => `page non lue : ${a.url}`,
+  lister_notes: () => 'regarde tes notes',
+  lire_note: (a) => `lit ${a.chemin}`,
+  chercher_notes: (a) => `cherche « ${a.texte} » dans tes notes`,
+  lire_agenda: () => 'lit ton agenda',
 };
 
 async function ollamaRepond() {
@@ -397,19 +416,22 @@ function creerFiltrePensee(ecrire, { langue = () => null } = {}) {
 }
 
 // La vitesse et la durée, en gris sous la réponse (Ollama seulement : il donne ses mesures)
-function ligneMesures(mesures, debut) {
+function texteMesures(mesures, debut) {
   const somme = (cle) => mesures.reduce((t, m) => t + (Number.isFinite(m[cle]) ? m[cle] : 0), 0);
   const tokens = somme('eval_count');
   const duree = somme('eval_duration');
   const morceaux = [];
   if (tokens && duree) morceaux.push(`${(tokens * 1e9 / duree).toFixed(1).replace('.', ',')} tokens/s`);
   morceaux.push(`${((Date.now() - debut) / 1000).toFixed(1).replace('.', ',')} s`);
-  return gris(`  ${morceaux.join(' · ')}`);
+  return morceaux.join(' · ');
 }
+const ligneMesures = (mesures, debut) => gris(`  ${texteMesures(mesures, debut)}`);
 
 async function repondre({ conversation, question, o, lire, signal }) {
   conversation.push({ role: 'user', content: question });
-  const messages = [{ role: 'system', content: consignes(o) }, { role: 'system', name: 'contexte_projet', content: infosProjet(o.dossier, question) }, ...conversation];
+  const messages = [{ role: 'system', content: consignes(o) }, { role: 'system', name: 'contexte_projet', content: `${phraseDate()}\n\n${infosProjet(o.dossier, question)}` }, ...conversation];
+  const rappel = rappelDeLApp(question);
+  if (rappel) messages.push({ role: 'system', content: rappel });
   const debut = Date.now();
   const mesures = [];
   const attente = creerAttente();
@@ -438,7 +460,7 @@ async function repondre({ conversation, question, o, lire, signal }) {
   const envoyerVu = (envoyer) => (...args) => { attente.lancer(); return envoyer(...args); };
   const { fini, historique } = await discuter({
     messages, modele: o.modele, envoyer: envoyerVu(ollama ? envoyerOllama : envoyeurParApp(o.fournisseur)), limites,
-    options: { projet: true, documents: false, connecteur: !!readJson('settings.json', {}).adresseMcp, ...(ollama ? { onStatistiques: (m) => mesures.push(m) } : {}) },
+    options: { projet: true, documents: false, connecteur: !!readJson('settings.json', {}).adresseMcp, connecteurs: connecteursActifs(readJson('settings.json', {}), { electron: false }), ...(ollama ? { onStatistiques: (m) => mesures.push(m) } : {}) },
     ctx: {
       projet: () => o.dossier, ouvrirProjet: (d) => { o.dossier = d; }, reglages: () => readJson('settings.json', {}),
       dossierDocuments: path.join(dossierDonnees(), 'documents'), ui: creerUi(lire), prof: o.prof, liensDonnes: [], documentsJoints: new Set(),
@@ -453,69 +475,16 @@ async function repondre({ conversation, question, o, lire, signal }) {
     },
   }).finally(() => { filtre.fin(); md.fin(); attente.finir(); sortie.fin(); });
   if (!fini) sortieEcran(jaune('  (trop d\'étapes : demande-lui de continuer)\n'));
-  sortieEcran(`${ligneMesures(mesures, debut)}\n`);
+  // Plein écran : la vitesse va en haut du cadre de saisie (moins de lignes dans la conversation)
+  if (ecran.ouvert) o.derniereMesure = texteMesures(mesures, debut);
+  else sortieEcran(`${ligneMesures(mesures, debut)}\n`);
+  const reglage = ollama && reglageCouches ? await reglageCouches.apres(o.modele, mesures) : null;
+  if (reglage === 'essai') sortieEcran(jaune("  (modèle trop gros pour la carte graphique : catai l'ajuste, la prochaine réponse ira plus vite)\n"));
+  if (reglage === 'regle') sortieEcran(gris('  (réglé pour ta carte graphique)\n'));
   // On garde la réponse finale pour la suite de la discussion, sans les résultats d'outils (trop lourds)
   const finale = historique.at(-1)?.content || '';
   conversation.push({ role: 'assistant', content: finale });
   return finale;
-}
-
-// ---------- Les QCM (interface/qcm.js) ----------
-// Le bloc ```qcm de la réponse, posé question par question : on tape la lettre, catai dit si c'est juste et
-// explique, puis donne le score. Renvoie le message à envoyer ensuite (le bilan, ou le choix fait), ou null.
-// Une réponse vide quitte le QCM.
-// Un texte coupé à la largeur du terminal entre deux mots, chaque ligne décalée (sinon la suite d'un long choix ou
-// d'une explication repartait tout à gauche)
-function avecRetrait(texte, retrait, couleur = (t) => t, premier = retrait) {
-  const largeurUtile = Math.max(20, (process.stdout.columns || 80) - 1 - retrait.length);
-  // L'espace avant « ? ! : ; » (typographie française) ne coupe pas : un « ? » seul sur une ligne, ça fait bizarre
-  const insecable = String(texte).replace(/ ([?!:;»])/g, ' $1').replace(/« /g, '« ');
-  return couper(insecable, largeurUtile, { mots: true }).map((l, i) => `${i ? retrait : premier}${couleur(l)}`).join('\n');
-}
-
-// Le bloc d'une réponse : ```qcm ou ```choix, même si le modèle a oublié de le fermer
-function blocQcm(texte) {
-  const m = /```(qcm|choix)[^\n]*\n([\s\S]*?)(?:```|$)/i.exec(String(texte));
-  return m ? { choix: m[1].toLowerCase() === 'choix', contenu: m[2] } : null;
-}
-
-async function poserQcm(texte, lire) {
-  const { lireQcm, melangerQcm, bilanQcm, LETTRES_QCM } = require(path.join(racine, 'interface/qcm'));
-  const bloc = blocQcm(texte);
-  const qcm = bloc && melangerQcm(lireQcm(bloc.contenu, { choix: bloc.choix }));
-  if (!qcm) {
-    // Le bloc a été caché pendant l'affichage : s'il est illisible, on le montre tel quel plutôt que rien
-    if (bloc) sortieEcran(`${gris(bloc.contenu.trim())}\n`);
-    return null;
-  }
-  const arreter = () => { sortieEcran(gris('\n(QCM arrêté)\n')); return null; };
-  const reponses = [];
-  for (const [i, q] of qcm.questions.entries()) {
-    const numero = qcm.quiz ? `${gris(`Question ${i + 1}/${qcm.questions.length}`)}\n` : '';
-    const choixEcrits = q.choix.map((c, k) => avecRetrait(c, '     ', (t) => t, `  ${jaune(LETTRES_QCM[k])}  `)).join('\n');
-    sortieEcran(`\n${numero}${avecRetrait(q.question, '', gras)}\n${choixEcrits}\n`);
-    let choix = -1;
-    for (;;) {
-      const r = await lire(`Ta réponse (A à ${LETTRES_QCM[q.choix.length - 1]}, vide pour arrêter) : `, { question: true });
-      if (r === null) return arreter(); // Ctrl+C, ou l'entrée fermée
-      const t = r.trim().toUpperCase();
-      if (!t) return arreter();
-      choix = /^\d{1,2}$/.test(t) ? Number(t) - 1 : LETTRES_QCM.indexOf(t[0]);
-      if (choix >= 0 && choix < q.choix.length) break;
-      sortieEcran(gris('  Tape une des lettres proposées.\n'));
-    }
-    // Un choix à faire : il part dans la discussion, comme si on l'avait écrit
-    if (!qcm.quiz) return q.choix[choix];
-    reponses[i] = choix;
-    const verdict = choix === q.bonne ? '✓ Bonne réponse !' : `✗ Raté : c'était ${LETTRES_QCM[q.bonne]}, ${q.choix[q.bonne]}.`;
-    sortieEcran(`${avecRetrait(verdict, '    ', choix === q.bonne ? vert : rouge, '  ')}\n`);
-    if (q.explication) sortieEcran(`${avecRetrait(q.explication, '  ', gris)}\n`);
-  }
-  const bilan = bilanQcm(qcm, reponses);
-  const message = bilan.bonnes === bilan.total ? 'Tout juste, bravo !' : bilan.bonnes >= bilan.total / 2 ? 'Pas mal !' : 'On revoit ça ensemble ?';
-  sortieEcran(`\n${gras(`Score : ${bilan.bonnes}/${bilan.total}`)}  ${message}\n`);
-  const suite = await lire(`${bilan.bonnes === bilan.total ? 'Demander la suite' : 'Revoir tes erreurs avec Cat Ai'} ? ${gras('(o/N)')} `, { question: true });
-  return /^(o|oui|y|yes)$/i.test((suite || '').trim()) ? bilan.texte : null;
 }
 
 // ---------- Mode chantier (/chantier dans la discussion) ----------
@@ -623,6 +592,12 @@ const CHAT = [' /\\_/\\ ', '( o.o )', ' > ^ < '];
 
 // L'accueil : un cadre arrondi avec le chat, le modèle et le dossier, comme Claude Code
 function accueil(o) {
+  // Plein écran : le chat sur 3 lignes, sans cadre (le modèle et le dossier sont déjà en haut du cadre de saisie)
+  if (ecran.ouvert) {
+    const aCote = ['', gras('Cat Ai'), gris('/ pour les commandes · Ctrl+C pour arrêter')];
+    sortieEcran(`\n${CHAT.map((l, i) => ` ${jaune(l)}   ${aCote[i]}`.trimEnd()).join('\n')}\n`);
+    return;
+  }
   const lignes = [gras('Cat Ai'), gris(etat(o)), gris(dossierCourt(o.dossier))];
   const interieur = Math.min(colonnes() - 4, Math.max(...lignes.map((l, i) => largeur(CHAT[i]) + 3 + largeur(l))) + 2);
   const bord = (g, d) => gris(`${g}${'─'.repeat(interieur + 2)}${d}`);
@@ -637,7 +612,7 @@ function accueil(o) {
 
 // Avant chaque question : une ligne avec le modèle et le dossier, puis l'invite « ❯ »
 function invite(o) {
-  if (ecran.ouvert) { ecran.statut(`${etat(o)} · ${dossierCourt(o.dossier)}`); return ` ${jaune('❯')} `; }
+  if (ecran.ouvert) { ecran.statut(`${etat(o)} · ${dossierCourt(o.dossier)}${o.derniereMesure ? ` · ${o.derniereMesure}` : ''}`); return ` ${jaune('❯')} `; }
   const titre = ` ${etat(o)} · ${dossierCourt(o.dossier)} `;
   const reste = Math.max(2, colonnes() - largeur(titre) - 2);
   return `\n${gris(`──${titre}${'─'.repeat(reste)}`)}\n${jaune('❯')} `;
@@ -712,6 +687,9 @@ async function commande(ligne, { o, conversation, lancer }) {
 
 async function principal() {
   configurerStockage({ dossier: dossierDonnees() });
+  // Le même réglage des couches sur la carte graphique que l'app (couches-gpu.json, principal/couches-gpu.js)
+  reglageCouches = creerReglage({ lire: () => readJson('couches-gpu.json', {}), ecrire: (e) => writeJson('couches-gpu.json', e), ollama: OLLAMA });
+  reglerCouchesGpu(reglageCouches.couches);
   const o = lireOptions(process.argv.slice(2));
   if (o.aide) { sortieEcran(`${AIDE}\n`); return 0; }
   // Par défaut, le fournisseur et le modèle choisis dans l'app
@@ -783,18 +761,12 @@ async function principal() {
       // Un texte collé est envoyé en entier ; la conversation garde sa forme courte « [texte collé n°1 · 12 lignes] »
       const ligne = ecran.deplier(tapee).trim();
       // Ce qu'on vient d'écrire monte dans la conversation, et le champ se vide
-      if (ecran.ouvert) { ecran.invite(''); sortieEcran(`\n${jaune('❯')} ${gras(tapee.trim())}\n`); }
+      if (ecran.ouvert) { ecran.invite(''); ecran.aide(''); sortieEcran(`\n${jaune('❯')} ${gras(tapee.trim())}\n`); }
       const fait = await commande(ligne, { o, conversation, lancer });
       if (fait === 'quitter') return 0;
       if (fait) continue;
       sortieEcran('\n');
-      // Une réponse avec un QCM : il est posé ici, et son bilan (ou le choix fait) devient le message suivant
-      let message = ligne;
-      while (message) {
-        const reponse = await unTour(message);
-        message = reponse ? await poserQcm(reponse, lire) : null;
-        if (message) sortieEcran(`\n${jaune('❯')} ${gras(message.split('\n')[0])}\n\n`);
-      }
+      await unTour(ligne);
     }
   } finally {
     ecran.fermer();
@@ -804,4 +776,4 @@ async function principal() {
 
 if (require.main === module) principal().then((code) => { ecran.fermer(); process.exit(code); }, (err) => { ecran.fermer(); process.stderr.write(`${err.stack || err}\n`); process.exit(1); });
 
-module.exports = { principal, poserQcm, blocQcm, copierPressePapiers, lireOptions, dossierDonnees, consignes, infosProjet, commande, creerSortie, creerLecteur, creerFiltrePensee, ligneMesures, completer, COMMANDES_CLI };
+module.exports = { principal, CONSIGNE_TERMINAL, copierPressePapiers, lireOptions, dossierDonnees, consignes, infosProjet, commande, creerSortie, creerLecteur, creerFiltrePensee, ligneMesures, completer, COMMANDES_CLI };

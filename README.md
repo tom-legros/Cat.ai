@@ -4,7 +4,7 @@
 
 Un chat noir en pixel art qui vit sur ton PC et t'aide pour tout : expliquer un sujet, écrire un message, réviser, apprendre à coder. Il lit aussi ton code et le modifie, toujours après ton accord.
 
-**100 % gratuit** : il tourne avec [Ollama](https://ollama.com) sur ton PC, ou avec l'offre gratuite de Gemini, Groq ou OpenRouter. Aucun modèle payant ne peut être utilisé.
+**100 % gratuit** : il tourne avec [Ollama](https://ollama.com) sur ton PC, ou avec l'offre gratuite de Gemini ou OpenRouter. Aucun modèle payant ne peut être utilisé.
 
 ![L'accueil de Cat Ai](docs/accueil.png)
 

@@ -128,7 +128,7 @@ test('saisie : une ligne tapée pendant la réponse ne répond pas à la questio
   assert.equal(await lire('❯ '), 'continue, ne t arrête pas');
 });
 
-// Vu par Tom (2026-11-27) : « explique moi le métier de pentester, les écoles et la stack » : réponse de mémoire, avec
+// Vu en test (2026-11-27) : « explique moi le métier de pentester, les écoles et la stack » : réponse de mémoire, avec
 // des erreurs (SANS et Offensive Security présentés comme des écoles françaises). Les faits précis se cherchent d'abord.
 test('rappelRecherche : les faits précis (écoles, formations, salaires, prix, dates, versions) font chercher d abord', () => {
   const vm = require('node:vm');
@@ -145,3 +145,31 @@ test('rappelRecherche : les faits précis (écoles, formations, salaires, prix, 
   assert.match(lireRenderer(), /const rappel = rappelRecherche\(derniere\);\s*if \(rappel\) liste\.push\(\{ role: "system", content: rappel \}\);/);
 });
 function lireRenderer() { return require('fs').readFileSync(require('path').join(__dirname, '../renderer.js'), 'utf8'); }
+
+// Retour de test : « c'est quoi Node.js » → réponse de mémoire, sans Wikipédia
+test('rappelRecherche : une demande de définition fait chercher d abord (Wikipédia)', () => {
+  const vm = require('node:vm');
+  const contexte = {};
+  vm.createContext(contexte);
+  vm.runInContext(require('fs').readFileSync(require('path').join(__dirname, '../interface/personnalite.js'), 'utf8') + '\nthis.rappel = rappelRecherche;', contexte);
+  for (const q of ["c'est quoi Node.js", "Qu'est-ce que la photosynthèse ?", 'définition de la mitose', 'que veut dire API ?']) assert.match(contexte.rappel(q) || '', /définition/, q);
+  assert.equal(contexte.rappel('salut ça va ?'), null);
+  assert.equal(contexte.rappel('écris un mail pour dire ce que c\'est quoi ce bazar'), null);
+});
+
+test('Groq et « Autre serveur » cachés dans les réglages', () => {
+  const fs = require('node:fs'); const path = require('node:path');
+  assert.match(fs.readFileSync(path.join(__dirname, '../principal/fournisseurs.js'), 'utf8'), /id: 'groq'[^\n]*cache: true/);
+  assert.match(fs.readFileSync(path.join(__dirname, '../index.html'), 'utf8'), /<details class="distant__guide" hidden>\s*<summary>Autre serveur/);
+});
+
+test('rappelRecherche : « on peut réviser ? » sans sujet → demander lequel, sans en proposer ; avec un sujet, rien', () => {
+  const vm = require('node:vm');
+  const contexte = {};
+  vm.createContext(contexte);
+  vm.runInContext(require('fs').readFileSync(require('path').join(__dirname, '../interface/personnalite.js'), 'utf8') + '\nthis.rappel = rappelRecherche;', contexte);
+  for (const q of ['on peut réviser ?', 'je veux réviser', 'tu peux m’aider à réviser stp']) assert.match(contexte.rappel(q) || '', /Ne propose AUCUN sujet/, q);
+  assert.doesNotMatch(contexte.rappel('on peut réviser la photosynthèse ?') || '', /Ne propose AUCUN sujet/);
+  const catai = require('fs').readFileSync(require('path').join(__dirname, '../cli/catai.js'), 'utf8');
+  assert.match(catai, /const rappel = rappelDeLApp\(question\);/, 'catai ajoute le même rappel que l’app');
+});

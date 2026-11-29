@@ -180,12 +180,13 @@ async function verifierDiscussionsEnParallele(js, fenetre) {
   await js(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));`);
   assert.equal(await js('document.querySelector("#reglages-modal").hidden'), true);
   assert.equal(await js('document.activeElement.id'), 'open-reglages');
-  // Mémoire : même contrat de fenêtre modale
-  await js(`document.querySelector('#open-memory').click();`);
-  assert.equal(await js('document.querySelector("#memory-modal").getAttribute("aria-modal")'), 'true');
-  assert.equal(await js('document.activeElement.id'), 'close-memory');
-  await js(`document.querySelector('#memory-modal').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));`);
-  assert.equal(await js('document.activeElement.id'), 'open-memory');
+  // Mémoire : une section des Réglages (catai.md), ouverte par /memoire
+  await js(`ouvrirMemoire();`);
+  assert.equal(await js('document.querySelector("#reglages-modal").hidden'), false);
+  assert.equal(await js('document.querySelector("#reglages-section-memoire").hidden'), false);
+  assert.equal(await js('!!document.querySelector("#reglages-section-memoire #memory-list")'), true);
+  await js(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));`);
+  assert.equal(await js('document.querySelector("#reglages-modal").hidden'), true);
   resultats.push('Ergonomie : historique focusable et annoncé, Ctrl+K ouvre/ferme le sélecteur, fenêtres modales qui bouclent le focus et le rendent');
   // Réglages : une clé factice est enregistrée pour de vrai, jamais en clair, puis supprimée en deux temps
   await js(`document.querySelector('#open-reglages').click();`);

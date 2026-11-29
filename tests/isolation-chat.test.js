@@ -66,7 +66,7 @@ test('annulation pendant une fenêtre native : son accord tardif est refusé', a
   c.uiFenetres.demander = () => new Promise(resolve => { repondre = resolve; });
   const arret = new AbortController();
   const ctx = c.contexteAgent({ fournisseurId: 'ollama', signal: arret.signal });
-  const accord = ctx.ui.demander({}); arret.abort(); repondre(true);
+  const accord = ctx.ui.demander({ fenetre: true }); arret.abort(); repondre(true);
   assert.equal(await accord, false);
   assert.throws(() => ctx.ouvrirProjet('interdit'), { name: 'AbortError' });
 });
@@ -76,7 +76,7 @@ test('gestionnaire chat (IPC simulé) : Gemini démarre pendant Ollama, second O
   Object.assign(c, {
     fileOllama: require('../principal/file-ollama').creerFileOllama(), prechauffage: null, LEGERE: false,
     idValide: () => true, urlsDans: () => [], verifierGratuit() {}, envoyeurPour: async () => () => {},
-    infosFournisseur: id => ({ type: id }), limitesTaille: () => null, LIMITES_OLLAMA: { resultatOutil: 8000 }, MAX_STEPS: 10,
+    infosFournisseur: id => ({ type: id }), limitesTaille: () => null, LIMITES_OLLAMA: { resultatOutil: 8000 }, MAX_STEPS: 10, connecteursActifs: () => ({}), ajusterCouches: async () => null,
     discuter: ({ modele, ctx }) => new Promise((resolve, reject) => {
       departs.push({ modele, projet: ctx.projet() });
       fins.set(modele, () => resolve({ fini: true }));
@@ -108,4 +108,29 @@ test('une confirmation annulée dans la file n’interrompt pas celle déjà aff
   assert.equal(evenements.length, 1);
   handlers['confirm-write-reply']({}, { id: 1, ok: true });
   assert.equal(await a, true); assert.equal(evenements.length, 1);
+});
+
+test('accords du chat : dans la conversation par défaut, vraie fenêtre seulement avec fenetre: true ; un arrêt vaut refus', async () => {
+  const { c } = cadre();
+  const appels = [];
+  c.uiFenetres.demander = async (infos) => { appels.push(['fenetre', infos.titre]); return true; };
+  c.demanderAccordChat = async (infos, { requeteId }) => { appels.push(['conversation', infos.titre, requeteId]); return true; };
+  const ctx = c.contexteAgent({ fournisseurId: 'ollama', requeteId: 'r1', signal: new AbortController().signal });
+  assert.equal(await ctx.ui.demander({ titre: 'Lire une page internet' }), true);
+  assert.equal(await ctx.ui.demander({ titre: 'Fichier sensible', fenetre: true }), true);
+  assert.deepEqual(appels, [['conversation', 'Lire une page internet', 'r1'], ['fenetre', 'Fichier sensible']]);
+  const arret = new AbortController();
+  let repondre;
+  c.demanderAccordChat = () => new Promise((r) => { repondre = r; });
+  const ctx2 = c.contexteAgent({ fournisseurId: 'ollama', requeteId: 'r2', signal: arret.signal });
+  const accord = ctx2.ui.demander({ titre: 'x' });
+  arret.abort(); repondre(true);
+  assert.equal(await accord, false);
+});
+
+test('accords du chat : seules les demandes dangereuses gardent une vraie fenêtre (fichier sensible, Godot, tests)', () => {
+  const agent = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'principal', 'agent.js'), 'utf8');
+  assert.equal((agent.match(/fenetre: true/g) || []).length, 3);
+  const main = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'main.js'), 'utf8');
+  assert.match(main, /ipcMain\.on\('chat-accord-reponse', \(_e, \{ id, ok \} = \{\}\) => \{\n  const finir = accordsChat\.get\(Number\(id\)\);\n  if \(finir\) finir\(ok === true\);/);
 });

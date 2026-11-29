@@ -262,7 +262,7 @@ test('lancerChantier : une étape « document » rendue en code est refaite en M
     essai++;
     const consigne = messages[0].content;
     assert.match(consigne, /Le livrable est un DOCUMENT/);
-    // Premier essai : du code (le défaut vu chez Tom) ; ensuite, la remarque demande un document
+    // Premier essai : du code (le défaut vu en test) ; ensuite, la remarque demande un document
     return { content: '', toolCalls: [{ function: { name: 'ecrire_fichier', arguments: essai === 1 ? { chemin: 'gui.py', contenu: 'print(1)\n' } : { chemin: 'docs/specifications.md', contenu: '# Spécifications\n' } } }] };
   } };
   const r = await lancerChantier({ projet: d, plan: 'Phase 1 : Conception. Livrable : document de spécifications.', chef: fauxChef([{ titre: 'Spécifications', consigne: 'Écrire le document de spécifications fonctionnelles.' }]), ouvrier, dossierCopies: copies, nom: 'doc' });

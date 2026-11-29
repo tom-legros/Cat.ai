@@ -123,3 +123,10 @@ test('app : les blocs deviennent des cartes, la consigne explique le format, le 
   assert.match(consigne, /A\) Rome\r?\nB\) Milan/); // \r : fins de ligne Windows (copie fraîche sur la CI)
   assert.match(consigne, /un bloc \\`\\`\\`choix avec une seule question/);
 });
+
+test('texteQcmEnCours : pendant l écriture, la carte dit quelle question arrive', () => {
+  const { texteQcmEnCours } = require('../interface/qcm');
+  assert.equal(texteQcmEnCours(''), 'Le QCM arrive…');
+  assert.equal(texteQcmEnCours('Q: Où se fait la photosynthèse ?\nA) Dans'), 'Question 1 en cours d’écriture…');
+  assert.equal(texteQcmEnCours('Q: a ?\nA) x\nB) y\n\nQuestion 2: b ?\nA) z'), 'Question 2 en cours d’écriture…');
+});

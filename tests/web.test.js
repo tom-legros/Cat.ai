@@ -134,7 +134,7 @@ test('lecture web : le DNS de la nouvelle cible est aussi contrôlé après redi
   assert.equal(requetes, 1);
 });
 
-// Bug vu par Tom (2026-11-27) : DuckDuckGo renvoie une page de vérification anti-robot (202, « anomaly »). L'app la
+// Bug vu en test (2026-11-27) : DuckDuckGo renvoie une page de vérification anti-robot (202, « anomaly »). L'app la
 // lisait comme « Aucun résultat », le modèle relançait 4 ou 5 recherches, puis finissait parfois sans rien répondre.
 test('recherche bloquée par le moteur (page anti-robot) : « indisponible », pas « aucun résultat », et une seule fois par réponse', async (t) => {
   const { chercherWeb, RECHERCHE_INDISPONIBLE } = require('../principal/web');
@@ -167,7 +167,7 @@ test('recherche normale : toujours les résultats ; page vide sans blocage : tou
   assert.match((await chercherWeb('zzzz')).texte, /Aucun résultat/);
 });
 
-// SearXNG sur le serveur de Tom : réglage « rechercheUrl » (settings.json). Réponse JSON de SearXNG.
+// SearXNG sur un serveur perso : réglage « rechercheUrl » (settings.json). Réponse JSON de SearXNG.
 test('SearXNG : adresse acceptée (maison, Tailscale, ou https), jamais une adresse piégée', () => {
   const { adresseSearxng } = require('../principal/web');
   assert.equal(adresseSearxng('http://100.101.102.103:8888/'), 'http://100.101.102.103:8888');
@@ -257,4 +257,35 @@ test('DuckDuckGo bloqué : Wikipédia prend le relais ; les deux en panne : « i
   const r2 = await chercherWeb('test intrusion');
   assert.equal(r2.indisponible, true);
   assert.equal(r2.texte, RECHERCHE_INDISPONIBLE);
+});
+
+// Réglages › Outils : le moteur choisi d'un clic (moteurRecherche). Wikipédia choisi n'est pas un « secours ».
+test('moteur Wikipédia choisi : seulement Wikipédia, sans dire que la recherche est bloquée', async (t) => {
+  const { chercherWeb } = require('../principal/web');
+  const appels = [];
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    appels.push(String(url));
+    return new Response(JSON.stringify({ query: { search: [{ title: 'Loi de Bernoulli', snippet: 'En probabilités…' }] } }), { status: 200 });
+  });
+  const r = await chercherWeb('loi de Bernoulli', null, { moteur: 'wikipedia' });
+  assert.equal(appels.length, 1);
+  assert.match(appels[0], /^https:\/\/fr\.wikipedia\.org\/w\/api\.php/);
+  assert.deepEqual(r.urls, ['https://fr.wikipedia.org/wiki/Loi_de_Bernoulli']);
+  assert.doesNotMatch(r.texte, /bloque/);
+  // Le moteur passe par l'agent, depuis les réglages
+  const { executerOutil } = require('../principal/agent');
+  await executerOutil('chercher_web', { requete: 'x' }, { liensDonnes: [], reglages: () => ({ moteurRecherche: 'wikipedia' }) });
+  assert.equal(appels.length, 2);
+  assert.match(appels[1], /wikipedia\.org/);
+});
+
+// Retour de test : « Node.js définition fonctionnement » renvoyait JavaScript, Node-RED, Clojure… Wikipédia cherche
+// chaque mot : les mots de la question (définition, fonctionnement, c'est quoi…) brouillent la recherche.
+test('Wikipédia : on cherche le sujet, sans les mots de la question', () => {
+  const { motsWikipedia } = require('../principal/web');
+  assert.equal(motsWikipedia('Node.js définition fonctionnement'), 'Node.js');
+  assert.equal(motsWikipedia("c'est quoi la loi de Bernoulli"), 'loi de Bernoulli');
+  assert.equal(motsWikipedia("Qu'est-ce que la photosynthèse ? explication"), 'photosynthèse');
+  assert.equal(motsWikipedia('guerre froide'), 'guerre froide');
+  assert.equal(motsWikipedia('définition'), 'définition', 'sans rien d’autre : on garde la requête');
 });

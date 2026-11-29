@@ -50,7 +50,7 @@
 
   <main class="principal">
     <button id="cote-deplier" class="cote__deplier" type="button" title="Afficher le menu (Ctrl+B)" aria-label="Afficher le menu" hidden></button>
-    <header class="entete"><h1 id="titre-conv" class="entete__titre"></h1><button type="button" id="renommer-conv" class="entete__renommer" title="Renommer la discussion (F2)" aria-label="Renommer la discussion" hidden></button></header>
+    <header class="entete"><h1 id="titre-conv" class="entete__titre"></h1><button type="button" id="renommer-conv" class="entete__renommer" title="Renommer la discussion (F2)" aria-label="Renommer la discussion" hidden></button><button type="button" id="fiche-conv" class="entete__fiche" title="Le chat résume la discussion en fiche, à télécharger en PDF ou en Markdown" hidden>Fiche de révision</button></header>
     <div id="messages" class="messages">
       <section id="welcome" class="accueil">
         <div class="mascotte" id="mascotte">
@@ -65,6 +65,8 @@
         </div>
         <h1 class="accueil__titre">On fait quoi aujourd'hui&nbsp;?</h1>
         <p class="accueil__texte" id="accueil-texte">Tout tourne sur ton PC. Gratuit, sans limite, et je ne dis rien à personne.</p>
+        <!-- Révisions + agenda (interface/revisions-agenda.js) : le prochain contrôle et la séance du jour -->
+        <section id="carte-revisions" class="carte-revisions" aria-labelledby="carte-revisions-titre" hidden></section>
         <!-- Sans aucun modèle (premier lancement) : les deux façons gratuites d'en avoir un, à la place des suggestions -->
         <div id="demarrage" class="demarrage" hidden>
           <p class="demarrage__intro">Pour parler, il me faut un cerveau. Choisis-en un, les deux sont gratuits :</p>
@@ -143,6 +145,10 @@
           </div>
           <!-- À droite : qui répond, dans un seul contrôle fournisseur + modèle ; le petit rond = quota du jour -->
           <div class="outils__groupe">
+            <!-- La jauge de contexte (interface/jauge.js) : combien de la mémoire de travail du modèle la discussion occupe -->
+            <span id="jauge-contexte" class="jauge" role="meter" aria-label="Contexte utilisé" aria-valuemin="0" aria-valuemax="100" tabindex="0" hidden>
+              <span class="jauge__barre"><span class="jauge__plein"></span></span><span class="jauge__texte"></span>
+            </span>
             <span class="raccourci">
               <button id="modele-raccourci" class="pastille pastille--discrete pastille--cerveau" type="button" aria-haspopup="menu" aria-expanded="false" title="Choisir le fournisseur et le modèle (Ctrl+K)">
                 <svg class="quota" viewBox="0 0 20 20" aria-hidden="true"><circle class="quota__fond" cx="10" cy="10" r="7"/><circle id="quota-arc" class="quota__plein" cx="10" cy="10" r="7"/></svg>
@@ -278,6 +284,7 @@
     </div>
   </main>
 
+
   <!-- Réglages : tout au même endroit, en mots simples -->
   <div id="reglages-modal" class="fenetre" role="dialog" aria-modal="true" aria-labelledby="reglages-titre" hidden>
     <div class="fenetre__boite fenetre__boite--reglages">
@@ -320,6 +327,15 @@
                   <span>Modèles de ce PC</span>
                   <button id="reglages-voir-modeles" class="bouton-calme" type="button">Voir les modèles</button>
                 </div>
+                <div class="reglage">
+                  <span>Ollama <span id="ollama-maj-texte" class="reglage__discret" aria-live="polite"></span></span>
+                  <button id="ollama-maj-bouton" class="bouton" type="button" hidden>Mettre à jour</button>
+                </div>
+                <div class="reglage">
+                  <span>Nouvelles versions des modèles <span id="modeles-maj-statut" class="reglage__discret" aria-live="polite">Cat Ai compare tes modèles avec ceux publiés par Ollama.</span></span>
+                  <button id="modeles-maj-verifier" class="bouton-calme" type="button">Vérifier</button>
+                </div>
+                <ul id="modeles-maj-liste" class="modeles-maj" hidden></ul>
               </div>
 
               <!-- Autre PC : le code affiché sur lui -->
@@ -363,7 +379,8 @@
               <div class="moteur-panneau" data-panneau="ligne" hidden>
                 <p class="reglage__note">Une clé gratuite par service. <span id="protection-cles">Elle reste secrète sur ton PC.</span> Choisis ensuite le modèle en bas du chat.</p>
                 <div id="fournisseurs-liste" class="fournisseurs"></div>
-                <details class="distant__guide">
+                <!-- Autre serveur (LM Studio…) : caché pour l'instant (retour de test) -->
+                <details class="distant__guide" hidden>
                   <summary>Autre serveur (LM Studio…)</summary>
                   <div id="fournisseurs-avance" class="fournisseurs"></div>
                 </details>
@@ -383,7 +400,7 @@
             <h3 class="reglages__titre" id="reglages-titre-appareils">Appareils</h3>
             <div class="reglage-groupe">
               <div class="reglage">
-                <span>Partager ma carte graphique</span>
+                <span>Partager ma carte graphique <span class="reglage__discret">Tes autres PC se servent des modèles de celui-ci (« Autre PC »).</span></span>
                 <button id="partage-interrupteur" class="bouton-calme" type="button" role="switch" aria-checked="false">Activer</button>
               </div>
               <div id="partage-infos" hidden>
@@ -415,10 +432,24 @@
             <h3 class="reglages__titre" id="reglages-titre-memoire">Mémoire</h3>
             <div class="reglage-groupe">
               <div class="reglage">
-                <span>Ce que le chat retient de toi : <span id="memory-count">0</span></span>
-                <button id="open-memory" class="bouton-calme" type="button">Ouvrir la mémoire</button>
+                <span id="prenom-affichage">Ton prénom <span id="prenom-actuel" class="reglage__discret"></span></span>
+                <button id="changer-prenom" class="bouton-calme" type="button">Changer</button>
+                <form id="prenom-edition" class="distant__champs" hidden>
+                  <input id="prenom-nouveau" maxlength="30" aria-label="Ton prénom" placeholder="Ton prénom" autocomplete="given-name" spellcheck="false">
+                  <button class="bouton" type="submit">Enregistrer</button>
+                  <button id="prenom-annuler" class="bouton-calme" type="button">Annuler</button>
+                </form>
+              </div>
+              <div class="reglage">
+                <span>Ce qu'il retient de toi : <span id="memory-count">0</span> <span class="reglage__discret">Écrit dans catai.md, que tu peux aussi modifier à la main.</span></span>
+                <button id="ouvrir-catai-md" class="bouton-calme" type="button">Ouvrir catai.md</button>
               </div>
             </div>
+            <ul id="memory-list" class="souvenirs" aria-label="Souvenirs"></ul>
+            <form id="memory-form" class="rangee memoire-ajout">
+              <input id="memory-input" aria-label="Souvenir à ajouter" maxlength="200" placeholder="Ajouter un souvenir, par exemple : je code surtout en Python">
+              <button class="bouton">Ajouter</button>
+            </form>
           </section>
 
           <section class="reglages__section" id="reglages-section-apparence" aria-labelledby="reglages-titre-apparence" hidden>
@@ -449,21 +480,62 @@
                 <span>Commande catai <span id="catai-etat" class="reglage__discret">Cat Ai dans n'importe quel terminal.</span></span>
                 <button id="catai-installer" class="bouton-calme" type="button">Installer</button>
               </div>
-              <div class="reglage">
-                <span>Recherche sur internet <span id="recherche-statut" class="reglage__discret" aria-live="polite">DuckDuckGo</span></span>
-                <div class="distant__champs">
-                  <input id="recherche-url" type="text" aria-label="Adresse de ton SearXNG" placeholder="Ton SearXNG (facultatif)" autocomplete="off" spellcheck="false">
-                  <button id="recherche-enregistrer" class="bouton-calme" type="button">OK</button>
-                </div>
-              </div>
-              <div class="reglage">
-                <span>Connecteur MCP <span id="mcp-statut" class="reglage__discret" aria-live="polite"></span></span>
-                <form id="mcp-form" class="distant__champs">
-                  <input id="mcp-adresse" type="url" aria-label="Adresse du connecteur MCP local" placeholder="http://127.0.0.1:8765/mcp">
-                  <button class="bouton-calme" type="submit">OK</button>
-                </form>
+            </div>
+
+            <h4 class="reglages__sous-titre">Recherche sur internet</h4>
+            <div class="tuiles tuiles--3" role="radiogroup" aria-label="Moteur de recherche du chat">
+              <button class="tuile" type="button" role="radio" aria-checked="false" data-moteur-recherche="duckduckgo">
+                <span class="tuile__icone tuile__icone--duckduckgo" data-icone="logoDuckDuckGo"></span>
+                <span class="tuile__nom">DuckDuckGo</span><span class="tuile__texte">Sans compte, par défaut</span>
+              </button>
+              <button class="tuile" type="button" role="radio" aria-checked="false" data-moteur-recherche="searxng">
+                <span class="tuile__icone tuile__icone--searxng" data-icone="logoSearxng"></span>
+                <span class="tuile__nom">SearXNG</span><span class="tuile__texte">Ton propre moteur</span>
+              </button>
+              <button class="tuile" type="button" role="radio" aria-checked="false" data-moteur-recherche="wikipedia">
+                <span class="tuile__icone tuile__icone--wikipedia" data-icone="logoWikipedia"></span>
+                <span class="tuile__nom">Wikipédia</span><span class="tuile__texte">Des réponses sourcées</span>
+              </button>
+            </div>
+            <div id="searxng-reglage" class="tuile-panneau" hidden>
+              <div class="distant__champs">
+                <input id="recherche-url" type="text" aria-label="Adresse de ton SearXNG" placeholder="http://100.x.x.x:8888" autocomplete="off" spellcheck="false">
+                <button id="recherche-enregistrer" class="bouton-calme" type="button">Essayer</button>
               </div>
             </div>
+            <p id="recherche-statut" class="reglages__statut" aria-live="polite"></p>
+
+            <h4 class="reglages__sous-titre">Connecteurs</h4>
+            <p class="reglages__aide">Le chat lit une de tes apps, sans jamais rien y changer.</p>
+            <div class="tuiles tuiles--3" id="connecteurs-tuiles">
+              <button class="tuile tuile--connecteur" type="button" data-connecteur="mail" aria-expanded="false" aria-controls="connecteur-panneau">
+                <span class="tuile__icone" data-icone="enveloppe"></span>
+                <span class="tuile__nom">Boîte mail</span><span class="tuile__texte" data-etat></span>
+              </button>
+              <button class="tuile tuile--connecteur" type="button" data-connecteur="agenda" aria-expanded="false" aria-controls="connecteur-panneau">
+                <span class="tuile__icone" data-icone="calendrier"></span>
+                <span class="tuile__nom">Agenda</span><span class="tuile__texte" data-etat></span>
+              </button>
+              <button class="tuile tuile--connecteur" type="button" data-connecteur="notes" aria-expanded="false" aria-controls="connecteur-panneau">
+                <span class="tuile__icone" data-icone="dossier"></span>
+                <span class="tuile__nom">Fichiers et notes</span><span class="tuile__texte" data-etat></span>
+              </button>
+            </div>
+            <div id="connecteur-panneau" class="tuile-panneau" hidden></div>
+
+            <details class="reglages__avance">
+              <summary>Serveur MCP (avancé)</summary>
+              <p class="reglages__aide">Pour les développeurs : un serveur MCP qui tourne déjà sur ce PC (adresse locale). Le chat n'y fait que des lectures, chacune acceptée par toi.</p>
+              <div class="reglage-groupe">
+                <div class="reglage">
+                  <span>Adresse <span id="mcp-statut" class="reglage__discret" aria-live="polite"></span></span>
+                  <form id="mcp-form" class="distant__champs">
+                    <input id="mcp-adresse" type="url" aria-label="Adresse du serveur MCP local" placeholder="http://127.0.0.1:8765/mcp">
+                    <button class="bouton-calme" type="submit">OK</button>
+                  </form>
+                </div>
+              </div>
+            </details>
           </section>
         </div>
       </div>
@@ -505,28 +577,11 @@
     </div>
   </div>
 
-  <div id="memory-modal" class="fenetre" role="dialog" aria-modal="true" aria-labelledby="memory-titre" hidden>
-    <div class="fenetre__boite">
-      <p class="etiquette">Mémoire</p>
-      <header class="fenetre__entete">
-        <h2 id="memory-titre" class="fenetre__titre">Ce que le chat retient</h2>
-        <button id="close-memory" class="bouton-calme" type="button">Fermer</button>
-      </header>
-      <p class="discret">D'une discussion à l'autre. Demande au chat de retenir une information : elle est enregistrée après ton accord. Tu peux tout modifier ici.</p>
-      <p class="discret prenom-ligne">Il t'appelle <span id="prenom-actuel"></span>. <button id="changer-prenom" class="lien" type="button">Changer</button></p>
-      <ul id="memory-list" class="souvenirs"></ul>
-      <form id="memory-form" class="rangee">
-        <input id="memory-input" aria-label="Souvenir à ajouter" placeholder="Ex : je code surtout en Python">
-        <button class="bouton">Ajouter</button>
-      </form>
-    </div>
-  </div>
-
   <div id="prenom-modal" class="fenetre" role="dialog" aria-modal="true" aria-labelledby="prenom-titre" hidden>
     <div class="fenetre__boite">
       <p class="etiquette">Premier lancement</p>
       <h2 id="prenom-titre" class="fenetre__titre">Comment tu t'appelles&nbsp;?</h2>
-      <p class="discret">Le chat s'en sert pour te parler. Tu pourras le changer dans « Mémoire ».</p>
+      <p class="discret">Le chat s'en sert pour te parler. Tu pourras le changer dans Réglages › Mémoire.</p>
       <form id="prenom-form" class="rangee prenom-form">
         <input id="prenom-input" maxlength="30" placeholder="Ton prénom" autocomplete="given-name">
         <button class="bouton">C'est moi</button>
@@ -563,7 +618,12 @@
   <script src="interface/saisie.js"></script>
   <script src="interface/commandes.js"></script>
   <script src="interface/sprites.js"></script>
+  <script src="interface/jauge.js"></script>
   <script src="renderer.js"></script>
+  <script src="interface/accords.js"></script>
+  <script src="interface/reglages-outils.js"></script>
+  <script src="interface/mises-a-jour.js"></script>
+  <script src="interface/revisions-agenda.js"></script>
   <script src="interface/pages.js"></script>
   <script src="interface/barre-laterale.js"></script>
   <script src="interface/taches.js"></script>

@@ -16,7 +16,7 @@ function cadre() {
     fluxParConv: new Map(), preparations: new Map(), erreursEnAttente: new Map(),
     prof: false, reflexion: false, reflexionPossible: true, modeAuto: false, project: null, modelSel: { value: 'qwen3.5:9b' }, reglages: { actif: 'ollama' },
     compterMessage() {}, renderList() {}, afficherFlux() {}, budgetConsignes: () => '',
-    fautProposerTache: () => false, afficherPropositionTache() {}, fonctionsExperimentales: () => true,
+    fautProposerTache: () => false, afficherPropositionTache() {}, fonctionsExperimentales: () => true, majJauge() {}, ficheDemandee: false,
     majBoutonEnvoi() {}, majVeille() {}, majSaisie() {}, ligneAttente() {},
     rendrePiecesA: (conv, liste) => { (c.piecesRendues ??= []).push({ conv, liste }); },
     retenirRecent() {},
@@ -24,6 +24,7 @@ function cadre() {
     systemPrompt: ({ modele }) => 'Consignes ' + modele,
     fournisseurActif: () => ({ type: c.reglages.actif }),
     projectInfo: async () => '', resumerSiBesoin: async () => {},
+    resumesEnFond: new Map(), resumerApresReponse() {},
     messagesPourLeModele: (conv, modeProf) => [...conv.messages, { role: 'system', content: 'Prof ' + modeProf }],
     window: { api: { chat: p => { (c.demandes ?? (c.demandes = [])).push(p); }, onChunk: (fn) => { c.morceau = fn; } } },
   });

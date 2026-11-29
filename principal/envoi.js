@@ -15,7 +15,14 @@ const OLLAMA = 'http://127.0.0.1:11434';
 // et le garder évite de tout relire (et de recharger) si l'on prend son temps entre deux messages.
 const LEGERE = machineLegere();
 const GARDER_CHARGE = '30m';
-const optionsOllama = (modele) => ({ num_ctx: 8192, ...(String(modele).startsWith('qwen3') ? { temperature: 0.7, top_p: 0.8, top_k: 20 } : {}) });
+// num_gpu : couches sur la carte graphique, seulement quand Cat Ai l'a réglé pour ce modèle (principal/couches-gpu.js).
+// Le même partout aussi : un autre num_gpu ferait recharger le modèle.
+let couchesGpu = () => undefined;
+const reglerCouchesGpu = (lire) => { couchesGpu = lire; };
+const optionsOllama = (modele) => {
+  const couches = couchesGpu(modele);
+  return { num_ctx: 8192, ...(String(modele).startsWith('qwen3') ? { temperature: 0.7, top_p: 0.8, top_k: 20 } : {}), ...(couches ? { num_gpu: couches } : {}) };
+};
 // Pas de phase de réflexion, pour tous les modèles : sans ce réglage, un modèle qui sait réfléchir (qwen3, deepseek-r1,
 // gpt-oss…) écrit d'abord des centaines de mots invisibles dans Cat Ai (plus de 4 fois plus de texte mesuré avec
 // qwen3:8b), et on attend devant « Miaou réfléchit ». Ollama accepte ce réglage aussi pour les modèles qui ne réfléchissent pas.
@@ -210,10 +217,12 @@ async function lireFluxOllama(messages, modele, onMorceau, signal, options, refl
       }
     }
     if (data.message?.tool_calls) toolCalls.push(...data.message.tool_calls);
-    // Phase de réflexion séparée (Ollama, modèles qui réfléchissent) : comptée pour les statistiques,
-    // jamais affichée ni renvoyée. La réflexion inline <think> reste dans content, retirée à l'affichage.
-    if (mesure && typeof data.message?.thinking === 'string' && data.message.thinking) {
-      mesure.reflexionCaracteres = (mesure.reflexionCaracteres || 0) + data.message.thinking.length;
+    // Phase de réflexion séparée (Ollama, modèles qui réfléchissent) : comptée pour les statistiques et montrée
+    // repliée à l'utilisateur (onReflexion), jamais renvoyée au modèle. La réflexion inline <think> reste dans content,
+    // retirée à l'affichage.
+    if (typeof data.message?.thinking === 'string' && data.message.thinking) {
+      if (mesure) mesure.reflexionCaracteres = (mesure.reflexionCaracteres || 0) + data.message.thinking.length;
+      if (!options.chantier) options.onReflexion?.(data.message.thinking);
     }
     if (!data.message?.content) return false;
     if (mesure && mesure.premierFragmentMs == null) mesure.premierFragmentMs = performance.now() - debut;
@@ -462,4 +471,4 @@ function vulkanUtile(plateforme, env, cartes = []) {
   return vendeurs.includes(AMD) && !vendeurs.includes(NVIDIA);
 }
 
-module.exports = { appelOutilRefuse, OLLAMA, GARDER_CHARGE, LEGERE, optionsOllama, sansReflexion, rappelsPourOllama, NOTE_APP, langueProbable, DEBUT_A_VERIFIER, REFLEXION, vulkanUtile, envoyerOllama, envoyerOpenAI, versOpenAI, finirAppels, attenteDemandee, estModeleCasse, messageErreurOpenAI };
+module.exports = { appelOutilRefuse, OLLAMA, GARDER_CHARGE, LEGERE, optionsOllama, reglerCouchesGpu, sansReflexion, rappelsPourOllama, NOTE_APP, langueProbable, DEBUT_A_VERIFIER, REFLEXION, vulkanUtile, envoyerOllama, envoyerOpenAI, versOpenAI, finirAppels, attenteDemandee, estModeleCasse, messageErreurOpenAI };

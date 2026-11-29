@@ -221,7 +221,7 @@ test('les étapes du plan sont enregistrées au fil de la tâche, et le journal 
   assert.equal(file.relancer('t1'), false, 'une tâche réussie ne se relance pas');
 });
 
-test('fautProposerTache : les façons de demander un développement (retour de Tom), et les questions qui n en sont pas', () => {
+test('fautProposerTache : les façons de demander un développement (retour de test), et les questions qui n en sont pas', () => {
   const fs = require('node:fs');
   const path = require('node:path');
   const vm = require('node:vm');

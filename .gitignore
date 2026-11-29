@@ -13,13 +13,13 @@ dist/
 # Notes de travail personnelles (gardées sur le disque, pas dans Git)
 PROMPT-claude-code.md
 
-# Fichiers perso de Tom dans le dossier du projet : raccourcis, rôles exportés, notes des testeurs
+# Fichiers perso dans le dossier du projet : raccourcis, rôles exportés, notes des testeurs
 *.lnk
 /*.catai
 noteAxeUpgade.txt
 
-# Guides de méthode pour Claude Code : sur le PC du développeur, pas dans le dépôt public
-.claude/skills/
+# Réglages et guides de méthode de Claude Code : sur le PC du développeur, pas dans le dépôt public
+.claude/
 
 # Notes de travail (passation, benchmarks, médias) et fichiers temporaires
 notes/

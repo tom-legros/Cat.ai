@@ -16,7 +16,7 @@ test('la salutation dépend du début de discussion, l’assistant reste neutre 
   vm.runInContext(source, contexte);
   const premier = vm.runInContext('systemPrompt()', contexte);
   const suivant = vm.runInContext('systemPrompt({ discussionEntamee: true })', contexte);
-  assert.match(premier, /Au premier échange, tu peux saluer/);
+  assert.match(premier, /Au premier échange, si .+ te salue, salue-le brièvement par son prénom/);
   assert.match(suivant, /Va directement à la réponse, sans resaluer/);
   assert.doesNotMatch(suivant, /Au premier échange/);
   for (const consignes of [premier, suivant]) {
@@ -111,8 +111,8 @@ test('trois tours de Discussion conservent l’historique envoyé à Ollama et f
     fluxParId(id) { for (const flux of contexte.fluxParConv.values()) if (flux.id === id) return flux; return null; },
     setTimeout, clearTimeout, machineLegere: false, RENDU_LEGER: 250,
     bulle: { closest: () => ({}), classList: { add() {}, remove() {} } },
-    chat: { sautiller() {}, expression() {} }, renderMarkdown: (s) => s, animerQcm: () => {}, envoyerDepuisQcm: () => () => {},
-    renderList() {}, compterMessage() {}, resumerSiBesoin() {}, projectInfo: () => '',
+    chat: { sautiller() {}, expression() {} }, renderMarkdown: (s) => s, animerQcm: () => {}, enrichirJournal() {}, afficherReflexion() {}, envoyerDepuisQcm: () => () => {},
+    renderList() {}, compterMessage() {}, resumerSiBesoin() {}, resumesEnFond: new Map(), resumerApresReponse() {}, projectInfo: () => '',
     majBoutonEnvoi() {}, majVeille() {}, budgetConsignes: () => '', fonctionsExperimentales: () => true,
     enBas: () => false, ajouterActionsMessage() {}, finirFlux(flux) { contexte.fluxParConv.delete(flux.conv); },
     save() {}, addMessage: () => ({ bulle: contexte.bulle, chat: contexte.chat }),
@@ -170,4 +170,18 @@ test('continuité : le rappel variable ne détruit pas le préfixe des consignes
   assert.ok(prefixe > premier.indexOf('Souvenir synthétique'));
   assert.ok(prefixe > premier.indexOf('MODE PROF ACTIVÉ'));
   assert.ok(prefixe >= Math.min(premier.length, suivant.length) - 150);
+});
+
+// Retour de test : « on peut réviser ? » → le chat a choisi Node.js tout seul (pris dans sa mémoire)
+test('consignes : réviser sans sujet → le chat demande quoi, il ne choisit jamais lui-même', () => {
+  const consignes = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'interface', 'personnalite.js'), 'utf8');
+  assert.match(consignes, /S'il veut réviser sans dire quoi, ne choisis JAMAIS le sujet : demande-lui lequel/);
+  assert.match(consignes, /Quand \{prenom\} demande des questions sur un sujet précis, fais directement le QCM/);
+});
+
+// Retour de test : la liste de sujets proposée (pris dans la mémoire) ne plaît pas ; et « salut » ne disait pas le prénom
+test('consignes : réviser → question ouverte sans liste ; premier salut avec le prénom', () => {
+  const consignes = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'interface', 'personnalite.js'), 'utf8');
+  assert.match(consignes, /demande-lui lequel en une phrase, sans liste de sujets/);
+  assert.match(consignes, /si \{prenom\} te salue, salue-le brièvement par son prénom/);
 });

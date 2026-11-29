@@ -148,7 +148,15 @@ const TOOLS = [
   // Connecteur MCP en dernier : quand on l'active, le début de la liste (gardé en mémoire par Ollama) ne change pas
   { type: 'function', function: { name: 'lister_connecteur', description: 'Liste les outils en lecture seule du connecteur local lorsque l’utilisateur demande de l’utiliser.', parameters: { type: 'object', properties: {}, additionalProperties: false } } },
   { type: 'function', function: { name: 'lire_connecteur', description: 'Lit des informations via un outil trouvé par lister_connecteur. Demande toujours confirmation.', parameters: { type: 'object', properties: { nom: { type: 'string' }, parametres: { type: 'string', description: 'Objet JSON encodé en texte, ou {}.' } }, required: ['nom', 'parametres'] } } },
+  // Connecteurs de Réglages › Outils (principal/connecteurs.js), seulement quand ils sont branchés. Tout en lecture seule.
+  { type: 'function', function: { name: 'lister_notes', description: "Liste les fichiers du dossier de notes de l'utilisateur (cours, Obsidian…), ou d'un de ses sous-dossiers.", parameters: { type: 'object', properties: { dossier: { type: 'string', description: 'Sous-dossier relatif, vide pour la racine' } } } } },
+  { type: 'function', function: { name: 'lire_note', description: "Lit un fichier du dossier de notes de l'utilisateur.", parameters: { type: 'object', properties: { chemin: { type: 'string', description: 'Chemin relatif au dossier de notes' }, ligne: { type: 'number', description: 'Ligne où commencer, pour un long fichier' } }, required: ['chemin'] } } },
+  { type: 'function', function: { name: 'chercher_notes', description: "Cherche un mot ou une phrase dans les notes de l'utilisateur.", parameters: { type: 'object', properties: { texte: { type: 'string', description: 'Le texte à chercher' } }, required: ['texte'] } } },
+  { type: 'function', function: { name: 'lire_agenda', description: "Lit l'agenda de l'utilisateur (cours, contrôles, rendez-vous) entre deux dates. Sans dates : les 7 prochains jours. Pour une autre période (le mois, les vacances), donne du et au.", parameters: { type: 'object', properties: { du: { type: 'string', description: 'Date de début, AAAA-MM-JJ' }, au: { type: 'string', description: 'Date de fin, AAAA-MM-JJ' } } } } },
+  { type: 'function', function: { name: 'lire_mails', description: "Liste les derniers mails de la boîte de l'utilisateur (expéditeur, sujet, date, numéro), éventuellement ceux qui contiennent un mot.", parameters: { type: 'object', properties: { cherche: { type: 'string', description: 'Un mot à chercher dans les mails (facultatif)' }, combien: { type: 'number', description: 'Combien de mails, 10 par défaut, 30 au plus' } } } } },
+  { type: 'function', function: { name: 'lire_mail', description: 'Lit un mail de la boîte de l’utilisateur, par son numéro donné par lire_mails. Appelle-le pour CHAQUE mail dont tu donnes le contenu : ne devine jamais un mail que tu n’as pas lu, même s’il ressemble à un autre.', parameters: { type: 'object', properties: { numero: { type: 'number', description: 'Le numéro du mail' } }, required: ['numero'] } } },
 ];
+const { connecteurDeLOutil } = require('./connecteurs');
 
 // En mode prof, le chat n'a pas le droit d'écrire : il explique, l'utilisateur code.
 // mode = { prof, projet, fournisseurId }
@@ -164,6 +172,8 @@ const outilsPour = (mode) => TOOLS.filter(({ function: { name } }) => {
   // Petite machine (principal/machine-legere.js) : ni web, ni autre dossier, ni connecteur
   if (mode?.legere && !OUTILS_PROJET.has(name) && name !== 'lire_document') return false;
   if (OUTILS_MCP.has(name)) return mode?.connecteur === true;
+  const connecteur = connecteurDeLOutil(name);
+  if (connecteur) return mode?.connecteurs?.[connecteur] === true;
   if ((name === 'lancer_tests' || name === 'verifier_godot' || name === 'proposer_tache')) return peutEcrire(mode);
   return peutEcrire(mode) || !OUTILS_ECRITURE.has(name);
 });
@@ -301,4 +311,21 @@ function resumerAction(nom, args = {}, resultat = '') {
   }
 }
 
-module.exports = { TOOLS, OUTILS_ECRITURE, peutEcrire, outilsPour, RIEN_N_A_CHANGE, REFUS_LECTURE, BOUCLE, appelRepete, ecritureRefusee, remplacerTexte, desechapper, parseTextToolCalls, matchingBrace, resumerAction };
+// L'extrait d'un résultat d'outil montré quand on déroule une ligne du journal (« Lit main.js » → ses premières
+// lignes) : seulement pour l'utilisateur, jamais renvoyé au modèle. Rien pour une lecture refusée.
+const OUTILS_DEROULABLES = new Set(['lire_fichier', 'chercher', 'lister_fichiers', 'lire_document', 'chercher_web', 'lire_page_web', 'lancer_tests', 'ecrire_fichier', 'remplacer_texte', 'lire_connecteur', 'verifier_godot',
+  'lister_notes', 'lire_note', 'chercher_notes', 'lire_agenda', 'lire_mails', 'lire_mail']);
+const MAX_LIGNES_APERCU = 25;
+const MAX_APERCU = 1500;
+function apercuResultat(nom, args = {}, resultat = '') {
+  if (!OUTILS_DEROULABLES.has(nom)) return '';
+  const r = String(resultat).replace(/\r\n/g, '\n').trim();
+  if (!r || r.startsWith(REFUS_LECTURE) || r.startsWith("L'utilisateur a refusé")) return '';
+  const lignes = r.split('\n');
+  let texte = lignes.slice(0, MAX_LIGNES_APERCU).join('\n');
+  if (texte.length > MAX_APERCU) texte = texte.slice(0, MAX_APERCU - 1) + '…';
+  const reste = lignes.length - MAX_LIGNES_APERCU;
+  return reste > 0 ? `${texte}\n… (${reste} lignes de plus)` : texte;
+}
+
+module.exports = { apercuResultat, TOOLS, OUTILS_ECRITURE, peutEcrire, outilsPour, RIEN_N_A_CHANGE, REFUS_LECTURE, BOUCLE, appelRepete, ecritureRefusee, remplacerTexte, desechapper, parseTextToolCalls, matchingBrace, resumerAction };

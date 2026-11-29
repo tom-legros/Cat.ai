@@ -247,9 +247,11 @@ async function chercherSearxng(base, q, signal) {
 
 // Renvoie { texte } pour le modèle, et { urls } des résultats : ces pages-là se lisent ensuite sans redemander.
 // options.searxng : l'adresse de son SearXNG (réglage) ; s'il ne répond pas, on passe par DuckDuckGo.
-async function chercherWeb(requete, signal, { searxng } = {}) {
+// options.moteur : le moteur choisi dans Réglages › Outils ('duckduckgo', 'searxng' ou 'wikipedia').
+async function chercherWeb(requete, signal, { searxng, moteur } = {}) {
   const q = String(requete || '').replace(/\s+/g, ' ').trim().slice(0, MAX_REQUETE);
   if (!q) return { texte: 'Donne les mots à chercher.', urls: [] };
+  if (moteur === 'wikipedia') return chercherWikipedia(q, signal, { choisi: true });
   const base = searxng ? adresseSearxng(searxng) : null;
   if (base) {
     try {
@@ -281,10 +283,22 @@ async function chercherWeb(requete, signal, { searxng } = {}) {
 // ---------- Wikipédia : le secours quand DuckDuckGo bloque ----------
 // L'API officielle (gratuite, sans clé, faite pour ça). Wikimedia demande un User-Agent qui dit qui on est.
 const USER_AGENT_WIKI = `CatAi/${require('../package.json').version} (https://github.com/tom-legros/Cat.ai)`;
-async function chercherWikipedia(q, signal) {
+// Wikipédia cherche chaque mot : ceux de la question (« définition », « fonctionnement », « c'est quoi »…) font
+// remonter des articles qui les contiennent au lieu du sujet. On ne garde que le sujet ; s'il ne reste rien, la requête.
+const MOTS_DE_QUESTION = /(^|[\s,;:!?])(c['’]est quoi|qu['’]est[- ]ce (que|qu['’]|qui)|c['’]est|quoi|définitions?|definitions?|fonctionnements?|explications?|expliqué[es]*|tutoriels?|tutos?|comment|marche|fonctionne|utilisations?|exemples?|présentations?|wikip[ée]dia|wiki|le|la|les|l['’]|un|une|des|du)(?=$|[\s,;:!?])/giu;
+function motsWikipedia(q) {
+  let reste = String(q || '');
+  // Plusieurs passes : « c'est quoi la » se défait mot après mot
+  for (let i = 0; i < 4; i++) reste = reste.replace(MOTS_DE_QUESTION, '$1');
+  reste = reste.replace(/[?!]/g, ' ').replace(/\s+/g, ' ').trim();
+  return reste || String(q || '').trim();
+}
+
+// choisi : Wikipédia est le moteur réglé par l'utilisateur, pas un secours après un blocage
+async function chercherWikipedia(q, signal, { choisi = false } = {}) {
   try {
     const adresse = new URL('https://fr.wikipedia.org/w/api.php');
-    adresse.search = new URLSearchParams({ action: 'query', list: 'search', srsearch: q, srlimit: '5', format: 'json', utf8: '1' }).toString();
+    adresse.search = new URLSearchParams({ action: 'query', list: 'search', srsearch: motsWikipedia(q), srlimit: '5', format: 'json', utf8: '1' }).toString();
     const res = await fetch(adresse, {
       signal: AbortSignal.any([AbortSignal.timeout(8000), ...(signal ? [signal] : [])]),
       headers: { 'User-Agent': USER_AGENT_WIKI, Accept: 'application/json' },
@@ -297,6 +311,7 @@ async function chercherWikipedia(q, signal) {
       url: `https://fr.wikipedia.org/wiki/${encodeURIComponent(String(r.title).replace(/ /g, '_')).replace(/'/g, '%27')}`,
       extrait: sansBalises(String(r.snippet || '')).replace(/\s+/g, ' ').trim(),
     }));
+    if (choisi) return { texte: presenterResultats(q, resultats), urls: resultats.map((r) => r.url) };
     if (!resultats.length) return { texte: `Aucun résultat sur Wikipédia pour « ${q} » (la recherche sur internet est bloquée pour le moment) : réponds avec ce que tu sais, et dis-le.`, urls: [] };
     return { texte: `${presenterResultats(q, resultats)}\n(Recherche sur Wikipédia seulement : le moteur de recherche habituel bloque les recherches automatiques.)`, urls: resultats.map((r) => r.url) };
   } catch (err) {
@@ -307,5 +322,5 @@ async function chercherWikipedia(q, signal) {
 
 module.exports = {
   REFUS_PAGE, urlsDans, memePage, ipInterdite, verifierUrl, texteDepuisHtml, presenterPage, lirePageWeb,
-  urlResultat, resultatsDepuisHtml, presenterResultats, chercherWeb, RECHERCHE_INDISPONIBLE, adresseSearxng, chercherSearxng,
+  urlResultat, resultatsDepuisHtml, presenterResultats, chercherWeb, RECHERCHE_INDISPONIBLE, adresseSearxng, chercherSearxng, motsWikipedia,
 };

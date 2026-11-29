@@ -44,7 +44,15 @@ Sans l'app, seuls les modèles d'Ollama sont utilisables : les clés des fournis
 
 ## Tests
 
-Les tests se lancent sur le PC avant chaque commit (`npm test`). Le workflow `installateur-windows.yml` ne tourne que pour un tag de version ou à la main.
+Les tests se lancent sur le PC avant chaque commit (`npm test`).
+
+Un hook git le fait tout seul : `outils/hooks/pre-commit` lance `npm test` (environ 40 s) et annule le commit si un test échoue. Il se branche une fois par clone :
+
+```bash
+git config core.hooksPath outils/hooks
+```
+
+En cas d'urgence, `git commit --no-verify` passe outre pour un commit.
 
 ### Lancer les tests soi-même
 

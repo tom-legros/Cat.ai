@@ -297,7 +297,7 @@ test('app : le fournisseur passe par le relais, le préchargement, les canaux, l
   assert.doesNotMatch(html, /id="partage-cle"|id="distant-cle"/);
   assert.match(html, /tailscale\.com\/download/);
   const renderer = lireSource('renderer.js');
-  assert.match(renderer, /reglages\.fournisseurs\.filter\(\(f\) => f\.type !== "ollama" && !f\.distant\)/);
+  assert.match(renderer, /reglages\.fournisseurs\.filter\(\(f\) => f\.type !== "ollama" && !f\.distant && !f\.cache\)/);
   assert.ok(renderer.includes('if ((f.type !== "ollama" && !f.distant) || !modelSel.value)'));
   assert.ok(lireSource('principal/fournisseurs.js').includes("baseUrl: f.baseUrl, ...(f.distant ? { distant: true } : {})"));
 });

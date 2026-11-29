@@ -41,3 +41,17 @@ test('un « ** » ouvert retient l écriture, le texte avant part tout de suite'
 test('tableaux : cellules séparées, ligne de tirets en trait', () => {
   assert.equal(rendre('| a | b |\n|---|---|\n| 1 | 2 |'), 'a │ b\n────┼────\n1 │ 2');
 });
+
+// Retour de test : plus de QCM interactif dans le terminal. Les questions s'écrivent en texte ; un bloc qcm qui passerait
+// quand même s'affiche tel quel (rien de caché)
+test('catai : consigne sans bloc qcm, et un bloc qcm s’affiche au lieu d’être caché', () => {
+  const { CONSIGNE_TERMINAL } = require('../cli/catai');
+  assert.match(CONSIGNE_TERMINAL, /n'écris jamais de bloc ```qcm ni ```choix/);
+  assert.match(CONSIGNE_TERMINAL, /les réponses à la fin sous « Réponses »/);
+  const { creerRenduMarkdown } = require('../cli/markdown');
+  let sortie = '';
+  const md = creerRenduMarkdown((t) => { sortie += t; }, { couleurs: false });
+  md.texte('Allez :\n```qcm\nQ: Combien font 2+2 ?\nA) 4\nB) 5\n```\n');
+  md.fin();
+  assert.match(sortie, /Combien font 2\+2/);
+});

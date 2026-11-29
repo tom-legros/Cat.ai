@@ -138,7 +138,7 @@ function bilanQcm(qcm, reponses) {
 // puis le score. Les réponses sont gardées pour la session (la carte est redessinée à chaque rendu du message).
 const ETATS_QCM = new Map();
 
-function carteQcm(el, qcm, { envoyer, cle }) {
+function carteQcm(el, qcm, { envoyer, cle, sujet = "" }) {
     const etat = ETATS_QCM.get(cle) || { index: 0, reponses: [], envoye: false };
     ETATS_QCM.set(cle, etat);
     const creerEl = (tag, classe, texte) => { const e = document.createElement(tag); if (classe) e.className = classe; if (texte !== undefined) e.textContent = texte; return e; };
@@ -180,6 +180,8 @@ function carteQcm(el, qcm, { envoyer, cle }) {
                 etat.reponses[etat.index] = i;
                 // Un choix à faire : il part dans la discussion, comme si on l'avait écrit
                 if (!qcm.quiz) envoyer(choix);
+                // Une question de quiz : notée dans le carnet de révision (principal/revisions.js)
+                else if (typeof window !== "undefined") window.api?.revisionNoter?.({ question: q.question, choix: q.choix, bonne: q.bonne, explication: q.explication, sujet }, i === q.bonne)?.catch?.(() => {});
                 dessiner();
             });
             liste.append(b);
@@ -200,20 +202,26 @@ function carteQcm(el, qcm, { envoyer, cle }) {
     dessiner();
 }
 
+// Pendant que le modèle écrit un QCM : quelle question arrive (le bloc n'est montré qu'une fois fini)
+function texteQcmEnCours(texte) {
+    const n = String(texte || "").split(/\r?\n/).filter((l) => /^\s*(?:Q\s*\d*\s*[:.)-]|Question\s*\d*\s*[:.)-]|\d{1,2}\s*[.)]\s)/i.test(l)).length;
+    return n ? `Question ${n} en cours d’écriture…` : "Le QCM arrive…";
+}
+
 // Après chaque rendu d'une réponse : les blocs qcm deviennent des cartes. Pendant l'écriture, un bloc pas encore
 // fini reste « en préparation » ; un bloc illisible est montré tel quel.
-function animerQcm(conteneur, { envoyer, cleDiscussion = "", termine = true } = {}) {
+function animerQcm(conteneur, { envoyer, cleDiscussion = "", termine = true, sujet = "" } = {}) {
     for (const el of conteneur.querySelectorAll(".qcm[data-qcm]")) {
         const texte = el.getAttribute("data-qcm");
         const qcm = lireQcm(texte, { choix: el.hasAttribute("data-choix") });
         el.removeAttribute("data-qcm");
         if (!qcm || !termine) {
             el.classList.add("qcm--attente");
-            el.textContent = termine ? texte : "Le QCM arrive…";
+            el.textContent = termine ? texte : texteQcmEnCours(texte);
             continue;
         }
-        carteQcm(el, melangerQcm(qcm), { envoyer, cle: `${cleDiscussion}\u0000${texte}` });
+        carteQcm(el, melangerQcm(qcm), { envoyer, cle: `${cleDiscussion}\u0000${texte}`, sujet });
     }
 }
 
-if (typeof module !== "undefined") module.exports = { lireQcm, melangerQcm, bilanQcm, indexBonneReponse, LETTRES_QCM };
+if (typeof module !== "undefined") module.exports = { texteQcmEnCours, lireQcm, melangerQcm, bilanQcm, indexBonneReponse, LETTRES_QCM };

@@ -140,6 +140,7 @@ function cadreOnDone({ interrompu = false, statistiquesOllama = null, statistiqu
     fluxParId: (id) => id === 7 ? flux : null, current: conv, performance,
     texteDuFlux: () => 'Réponse', afficherFlux() {}, document: { createElement: () => ({}) },
     ajouterActionsMessage() {}, finirFlux() {}, renderConv() {}, save: () => sauvegardes++,
+    resumerApresReponse() {}, resumesEnFond: new Map(), // résumé après la réponse : testé dans resume.test.js
     proposerTitre() {}, // titre par le modèle après la 1re réponse : testé à part (titre.test.js)
     noterVitesse() { return null; }, syntheseOllama() { return {}; }, // alerte de lenteur : testée à part (vitesse.test.js)
   };

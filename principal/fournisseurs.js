@@ -72,7 +72,8 @@ async function listerModeles(config, { embeddings = false } = {}) {
 const FOURNISSEURS_DE_BASE = [
   { id: 'ollama', type: 'ollama', nom: 'Ollama (local)' },
   { id: 'gemini', type: 'openai', nom: 'Gemini', baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai' },
-  { id: 'groq', type: 'openai', nom: 'Groq', baseUrl: 'https://api.groq.com/openai/v1' },
+  // Groq : caché dans l'interface (retour de test : il coupe sans cesse sur son offre gratuite), gardé pour les réglages existants
+  { id: 'groq', type: 'openai', nom: 'Groq', baseUrl: 'https://api.groq.com/openai/v1', cache: true },
   { id: 'openrouter', type: 'openai', nom: 'OpenRouter', baseUrl: 'https://openrouter.ai/api/v1' },
   { id: 'perso', type: 'openai', nom: 'Personnalisé', baseUrl: '', modifiable: true },
   // Un autre PC de l'utilisateur qui partage sa carte graphique (principal/partage-gpu.js) : réglé par

@@ -147,7 +147,7 @@ a { color: inherit; }
 .lien--petit { font-size: 12.5px; }
 a.lien { text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--ligne-2); }
 
-select, input:not([type]), input[type="url"], input[type="text"], input[type="password"] {
+select, input:not([type]), input[type="url"], input[type="text"], input[type="password"], input[type="email"] {
     padding: 8px 10px; font-size: 13.5px; background: var(--champ); border: 1px solid var(--ligne-2); border-radius: var(--rayon-petit); transition: border-color .15s ease;
 }
 select { font: 12.5px var(--police-mono); cursor: pointer; }
@@ -325,6 +325,69 @@ optgroup, option { background: var(--surface); color: var(--texte); font-style: 
 /* Ce que le chat a fait (« a lu main.js ») */
 .action { display: inline-block; margin: 2px 0; padding: 2px 9px; font: 12px var(--police-mono); color: var(--texte-3); background: var(--surface); border-radius: 6px; }
 
+/* Le bouton « Fiche de révision » de l'en-tête, et les boutons PDF / Markdown sous la fiche */
+.entete__fiche { margin-left: auto; height: 28px; padding: 0 12px; font: 12.5px var(--police-texte); color: var(--texte-2); background: none; border: 1px solid var(--ligne-2); border-radius: 999px; cursor: pointer; }
+.entete__fiche:hover { color: var(--texte); border-color: var(--texte-3); }
+.entete__fiche:focus-visible, .msg__fiche:focus-visible { outline: 2px solid rgba(var(--oeil-rvb), .6); outline-offset: 2px; }
+.msg__actions .msg__fiche { display: inline-flex; align-items: center; width: auto; margin-left: 4px; height: 26px; padding: 0 10px; font: 12px var(--police-texte); color: var(--oeil); background: rgba(var(--oeil-rvb), .08); border: 1px solid rgba(var(--oeil-rvb), .35); border-radius: 999px; cursor: pointer; }
+.msg__actions .msg__fiche:hover { color: var(--oeil); background: rgba(var(--oeil-rvb), .16); }
+
+/* La jauge de contexte, dans la barre du bas : une barre fine et un pourcentage ; jaune puis rouge quand le résumé approche */
+.jauge { display: inline-flex; flex: none; align-items: center; gap: 7px; height: 34px; padding: 0 6px; white-space: nowrap; font: 12px var(--police-texte); color: var(--texte-3); cursor: help; border-radius: var(--rayon); }
+.jauge:focus-visible { outline: 2px solid rgba(var(--oeil-rvb), .6); outline-offset: 2px; }
+.jauge__barre { width: 42px; height: 4px; border-radius: 999px; background: var(--surface-3); overflow: hidden; }
+.jauge__plein { display: block; height: 100%; width: 0; border-radius: inherit; background: var(--texte-3); transition: width .4s var(--ease); }
+.jauge[data-niveau="moyen"] .jauge__plein { background: var(--oeil); }
+.jauge[data-niveau="haut"] .jauge__plein { background: var(--erreur); }
+.jauge[data-niveau="haut"] { color: var(--erreur); }
+@media (max-width: 720px) { .jauge__texte { display: none; } }
+
+/* Le journal des actions qui se suivent : un trait fin, un point par étape, sa couleur dit la nature de l'action
+   (lecture grise, internet bleue, modification jaune, refus rouge). Le verbe en texte, l'objet en police de code. */
+.journal { list-style: none; margin: 2px 0 12px; padding: 2px 0 2px 14px; border-left: 1px solid var(--ligne-2); display: grid; gap: 3px; }
+.journal__ligne { position: relative; font: 13px/1.45 var(--police-texte); color: var(--texte-3); min-width: 0; overflow-wrap: anywhere; }
+.journal__ligne::before { content: ""; position: absolute; left: -18px; top: .55em; width: 7px; height: 7px; border-radius: 50%; background: var(--chat-contour); box-shadow: 0 0 0 2px var(--bg); }
+.journal__ligne--web::before { background: rgb(var(--bleu)); }
+.journal__ligne--ecriture::before { background: var(--oeil); }
+.journal__ligne--ecriture .journal__verbe { color: var(--texte-2); }
+.journal__ligne--refus::before { background: var(--erreur); }
+.journal__ligne--refus { color: var(--erreur); }
+.journal__objet { font: 12px var(--police-mono); color: var(--texte-2); }
+.journal__objet[title] { cursor: help; }
+/* Une ligne qui a un aperçu se déroule : un petit chevron au bout, l'extrait en dessous */
+.journal__details > summary { list-style: none; cursor: pointer; border-radius: var(--rayon-petit); }
+.journal__details > summary::-webkit-details-marker { display: none; }
+.journal__details > summary::after { content: "›"; display: inline-block; margin-left: 7px; color: var(--texte-3); opacity: .6; transition: transform .15s ease; }
+.journal__details[open] > summary::after { transform: rotate(90deg); }
+.journal__details > summary:hover, .journal__details > summary:focus-visible { color: var(--texte); }
+.journal__details > summary:focus { outline: none; }
+.journal__details > summary:focus-visible:not(:hover) { outline: 1px solid rgba(var(--oeil-rvb), .5); outline-offset: 2px; border-radius: 4px; }
+.journal__apercu { margin: 6px 0 4px; padding: 8px 10px; max-height: 220px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: 11.5px/1.5 var(--police-mono); color: var(--texte-2); background: var(--surface); border-radius: var(--rayon); }
+
+/* Une demande d'accord du chat, dans la conversation : orange quand elle touche à quelque chose de sensible */
+.accord { margin: 4px 0 14px; padding: 12px 14px; max-width: 640px; border: 1px solid var(--ligne-2); border-left: 3px solid var(--oeil); border-radius: var(--rayon); background: var(--surface); }
+.accord--attention { border-left-color: #e6a04a; }
+.accord__titre { margin: 0; color: var(--texte); font: 14px/1.45 var(--police-texte); white-space: pre-wrap; overflow-wrap: anywhere; }
+.accord__detail { margin: 6px 0 0; color: var(--texte-3); font: 12.5px/1.5 var(--police-texte); white-space: pre-wrap; overflow-wrap: anywhere; }
+.accord__actions { display: flex; gap: 8px; margin-top: 12px; }
+
+/* La réflexion du modèle (Réflexion activée), repliée au-dessus de la réponse */
+.reflexion { margin: 0 0 10px; }
+.reflexion > summary { list-style: none; cursor: pointer; display: inline-flex; align-items: center; gap: 8px; font: 13px var(--police-texte); color: var(--texte-3); }
+.reflexion > summary::-webkit-details-marker { display: none; }
+.reflexion > summary::after { content: "›"; opacity: .6; transition: transform .15s ease; }
+.reflexion[open] > summary::after { transform: rotate(90deg); }
+.reflexion > summary.is-en-cours::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--oeil); animation: respire 1.2s ease-in-out infinite; }
+.reflexion > summary:hover { color: var(--texte-2); }
+.reflexion__texte { margin-top: 6px; padding: 2px 0 2px 14px; max-height: 260px; overflow: auto; white-space: pre-wrap; font: 13px/1.55 var(--police-texte); color: var(--texte-3); border-left: 1px solid var(--ligne-2); }
+@media (prefers-reduced-motion: reduce) { .reflexion > summary.is-en-cours::before, .is-typing > .journal:last-child > .journal__ligne:last-child::before { animation: none; } }
+
+/* La ligne d'une réponse qui attend son tour (Ollama en fait une à la fois) : un point qui respire */
+.attente-ollama .action { display: inline-flex; align-items: center; gap: 9px; padding: 0; background: none; font: 13px/1.45 var(--police-texte); color: var(--texte-3); white-space: normal; }
+.attente-ollama .action::before { content: ""; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--oeil); animation: respire 1.6s ease-in-out infinite; }
+@keyframes respire { 50% { opacity: .25; } }
+@media (prefers-reduced-motion: reduce) { .attente-ollama .action::before { animation: none; } }
+
 /* Blocs de code */
 .code { margin: 12px 0; background: var(--champ); border: 1px solid var(--ligne); border-radius: var(--rayon); overflow: hidden; }
 /* QCM cliquable (interface/qcm.js) : une question à la fois, vert pour la bonne réponse, rouge pour la mauvaise */
@@ -374,6 +437,9 @@ optgroup, option { background: var(--surface); color: var(--texte); font-style: 
 /* Pendant qu'une réponse se prépare puis s'écrit : un libellé neutre, puis un curseur qui clignote.
    Plus de « Miaou réfléchit » : ce sont des états techniques, pas des répliques de la mascotte. */
 .is-typing > :last-child::after { content: "▍"; color: var(--oeil); animation: clignote 1s steps(1) infinite; }
+/* Pendant qu'une action se fait, pas de curseur dans le journal : c'est son dernier point qui clignote */
+.is-typing > .journal:last-child::after { content: none; }
+.is-typing > .journal:last-child > .journal__ligne:last-child::before { animation: respire 1.2s ease-in-out infinite; }
 .is-typing.is-preparation:empty::after, .is-typing.is-preparation > :last-child::after,
 .is-typing.attend-modele:empty::after, .is-typing.attend-modele > :last-child::after {
     color: var(--texte-2); font: 500 14px var(--police-texte); letter-spacing: .01em; animation: none;
@@ -381,6 +447,10 @@ optgroup, option { background: var(--surface); color: var(--texte); font-style: 
 .is-typing.is-preparation:empty::after, .is-typing.is-preparation > :last-child::after { content: "Préparation…"; }
 .is-typing.attend-modele:not(.is-preparation):empty::after, .is-typing.attend-modele:not(.is-preparation) > :last-child::after { content: "Génération en cours…"; }
 .is-typing.attend-modele > :last-child::after { display: block; margin-top: 8px; }
+/* Après une action, l'attente du modèle devient la ligne suivante du journal, à la même taille que les actions */
+.is-typing.attend-modele > .journal:last-child::after, .is-typing.is-preparation > .journal:last-child::after {
+    margin-top: 0; font: 13px/1.45 var(--police-texte); color: var(--texte-3); font-style: italic;
+}
 @keyframes clignote { 50% { opacity: .35; } }
 @keyframes clignote-curseur { 50% { opacity: .35; } }
 @keyframes arrivee { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
@@ -404,6 +474,11 @@ optgroup, option { background: var(--surface); color: var(--texte); font-style: 
 .pastille--mode { padding: 0 11px 0 9px; }
 .pastille__etiquette { font-size: 12.5px; letter-spacing: .01em; }
 .pastille--x { padding: 0 8px; color: var(--texte-3); }
+/* Le dossier ouvert et son × forment une seule étiquette : le × est à la place de la petite flèche des autres */
+.pastille-groupe > #open-project:not([hidden]) + .pastille--x:not([hidden]) { margin-left: -1px; border-top-left-radius: 0; border-bottom-left-radius: 0; border-left: 0; padding: 0 11px 0 5px; font-size: 14px; }
+.pastille-groupe > #open-project:has(+ .pastille--x:not([hidden])) { border-top-right-radius: 0; border-bottom-right-radius: 0; border-right: 0; padding-right: 4px; }
+.pastille-groupe:has(#open-project.is-on) > .pastille--x { color: rgba(var(--oeil-rvb), .7); background: rgba(var(--oeil-rvb), .1); }
+.pastille-groupe:has(#open-project.is-on) > .pastille--x:hover { color: var(--oeil); background: rgba(var(--oeil-rvb), .18); }
 .pastille--cerveau { max-width: min(300px, 52vw); }
 .pastille__point { color: var(--texte-3); }
 .pastille__terme { display: none; }
@@ -1240,6 +1315,7 @@ button.menu-modeles__titre--fournisseur[aria-expanded="false"] .menu-modeles__fl
 /* Réponse bien plus lente que d'habitude : les statistiques restent visibles, avec une note discrète */
 .msg .msg__stats--lent { opacity: 1; }
 .stats__lent { color: #e0b252; }
+.stats__regle { color: #7fbf8a; }
 
 /* Commandes « / » : le menu s'ouvre au-dessus de la saisie, sur toute sa largeur */
 .saisie__boite { position: relative; }
@@ -1375,3 +1451,81 @@ button.menu-modeles__titre--fournisseur[aria-expanded="false"] .menu-modeles__fl
 .reglage.partage__code .partage__cle { font-size: 20px; letter-spacing: .16em; }
 .fenetre__boite--reglages .reglages__section { border-bottom: 0; }
 @media (max-width: 640px) { .reglage { flex-wrap: wrap; } .reglage .distant__champs input { width: 100%; } }
+
+/* Mises à jour d'Ollama et des modèles (Réglages › Cerveau) */
+.modeles-maj { list-style: none; margin: 0; padding: 0 16px 8px; }
+.modeles-maj li { display: flex; gap: 10px; align-items: baseline; padding: 8px 0; font-size: 14px; border-top: 1px solid var(--ligne); }
+.modeles-maj li > span:first-child { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.modeles-maj .reglage__discret { margin: 0; }
+/* Une mise à jour d'Ollama attend : un point discret sur le bouton Réglages */
+#open-reglages.a-mettre-a-jour .lien__icone::after { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--oeil); margin-left: -6px; align-self: flex-start; }
+
+/* Menus et fenêtres en verre noir : un peu transparents, ce qu'il y a derrière se devine, flouté */
+:root { --verre: rgba(7, 7, 7, .74); --verre-entete: rgba(7, 7, 7, .9); --verre-flou: blur(22px) saturate(140%); }
+.menu-modeles, .noeud__menu, .fenetre__boite { background: var(--verre); -webkit-backdrop-filter: var(--verre-flou); backdrop-filter: var(--verre-flou); border-color: rgba(255, 255, 255, .09); }
+.fenetre__entete { background: var(--verre-entete); }
+.fenetre__boite--reglages .fenetre__entete { background: transparent; }
+.fenetre { background: rgba(0, 0, 0, .5); }
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+    .menu-modeles, .noeud__menu, .fenetre__boite { background: #070707; }
+}
+
+/* ---------- Réglages › Outils : moteurs de recherche et connecteurs en tuiles ---------- */
+.fenetre__boite--reglages .reglages__sous-titre { margin: 22px 0 8px; }
+.reglages__aide { margin: -2px 0 10px; font-size: 12.5px; line-height: 1.5; color: var(--texte-3); }
+.reglages__statut { min-height: 1.2em; margin: 8px 0 0; font-size: 12.5px; color: var(--texte-2); }
+.reglages__statut:empty { min-height: 0; margin: 0; }
+.tuiles { display: grid; gap: 8px; }
+.tuiles--3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.tuiles--2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.tuile { display: grid; grid-template-columns: 28px minmax(0, 1fr); grid-template-rows: auto auto; column-gap: 10px; align-items: center; padding: 12px 14px; text-align: left; color: var(--texte); background: transparent; border: 1px solid var(--ligne); border-radius: 10px; transition: border-color .15s ease, background .15s ease; }
+.tuile:hover { border-color: var(--ligne-2); background: rgba(255, 255, 255, .025); }
+.tuile:focus-visible { outline: 2px solid rgba(var(--oeil-rvb), .7); outline-offset: 2px; }
+.tuile__icone { grid-row: 1 / 3; display: grid; place-items: center; width: 28px; height: 28px; color: var(--texte-2); }
+.tuile__icone .icone { width: 22px; height: 22px; }
+.tuile__nom { font-size: 14px; font-weight: 500; line-height: 1.3; }
+.tuile__texte { font-size: 12px; line-height: 1.35; color: var(--texte-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Le moteur choisi, la tuile du connecteur ouvert */
+.tuile[aria-checked="true"], .tuile[aria-expanded="true"] { border-color: rgba(var(--oeil-rvb), .55); background: rgba(var(--oeil-rvb), .05); }
+.tuile--connecteur.is-branche .tuile__texte { color: var(--texte-2); }
+.tuile--connecteur.is-branche .tuile__texte::before { content: ""; display: inline-block; width: 6px; height: 6px; margin: 0 6px 1px 0; border-radius: 50%; background: var(--oeil); vertical-align: middle; }
+.tuile--connecteur.is-branche .tuile__icone { color: var(--oeil); }
+/* Couleurs des marques sur leurs logos */
+.tuile__icone--duckduckgo { color: #de5833; }
+.tuile__icone--searxng { color: #5a78ff; }
+.tuile__icone--wikipedia { color: var(--lumiere); }
+/* Le panneau du connecteur ouvert, sous les tuiles */
+.tuile-panneau { margin-top: 10px; padding: 14px 16px; border: 1px solid var(--ligne); border-radius: 10px; }
+.tuile-panneau .rangee { display: flex; flex-wrap: wrap; gap: 8px; }
+.tuile-panneau .distant__champs { margin-bottom: 8px; }
+.tuile-panneau .lien { margin-top: 2px; font-size: 12.5px; }
+.connecteur-formulaire { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-bottom: 8px; }
+.connecteur-formulaire select, .connecteur-formulaire input { width: 100%; min-width: 0; }
+.connecteur-formulaire [hidden] { display: none; }
+.reglages__avance { margin-top: 22px; }
+.reglages__avance > summary { cursor: pointer; font-size: 13px; color: var(--texte-3); list-style: none; }
+.reglages__avance > summary::before { content: "›"; display: inline-block; margin-right: 8px; transition: transform .15s ease; }
+.reglages__avance[open] > summary::before { transform: rotate(90deg); }
+.reglages__avance > summary:hover { color: var(--texte-2); }
+.reglages__avance[open] > summary { margin-bottom: 10px; }
+@media (max-width: 720px) { .tuiles--3, .tuiles--2, .connecteur-formulaire { grid-template-columns: minmax(0, 1fr); } }
+@media (prefers-reduced-motion: reduce) { .reglages__avance > summary::before { transition: none; } }
+.connecteur-formulaire select { font: 14px var(--police-texte); }
+
+/* Révisions + agenda : une seule ligne discrète sous le titre de l'accueil, masquable pour la journée
+   (interface/revisions-agenda.js). Un rappel, pas une liste de devoirs. */
+.carte-revisions { display: inline-flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px 14px; max-width: 100%; margin: 14px auto 0; padding: 6px 8px 6px 14px; font-size: 13.5px; color: var(--texte-2); border: 1px solid var(--ligne); border-radius: 999px; }
+.carte-revisions[hidden] { display: none; }
+.carte-revisions__icone { display: inline-grid; color: var(--oeil); }
+.carte-revisions__icone .icone { width: 15px; height: 15px; }
+.carte-revisions__texte { color: var(--texte); }
+.carte-revisions .lien { font-size: 13px; }
+.carte-revisions__fermer { width: 24px; height: 24px; display: grid; place-items: center; font-size: 15px; line-height: 1; color: var(--texte-3); background: none; border: 0; border-radius: 50%; }
+.carte-revisions__fermer:hover, .carte-revisions__fermer:focus-visible { color: var(--texte); background: rgba(255, 255, 255, .06); }
+
+/* Maj enfoncée : toutes les croix de l'historique en rouge, un clic supprime sans demander (renderer.js) */
+body.maj-suppression .discussions .suppr:not([aria-disabled="true"]) { visibility: visible; color: var(--erreur); font-weight: 700; }
+body.maj-suppression .discussions .suppr:not([aria-disabled="true"]):hover { color: #ff6b6b; }
+
+/* Fenêtre vraiment étroite seulement : la barre sous le champ passe à la ligne au lieu de se chevaucher */
+@media (max-width: 900px) { .saisie__barre, .saisie__barre .outils__groupe { flex-wrap: wrap; row-gap: 6px; } }

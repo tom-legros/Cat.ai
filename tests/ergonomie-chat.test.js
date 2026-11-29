@@ -21,8 +21,8 @@ const { quotaDuJour, FOURNISSEURS_AFFICHAGE, conseilModele, estGourmand } = cont
 
 test('icônes : une seule source (PIXELS, grille 8 × 8), plus aucun SVG dessiné à la main dans la page', () => {
   // icones.js est un script de page pur, exporté pour les tests
-  const { PIXELS, LIGNES } = require('../interface/icones');
-  const noms = [...Object.keys(PIXELS), ...Object.keys(LIGNES)];
+  const { PIXELS, LIGNES, LOGOS } = require('../interface/icones');
+  const noms = [...Object.keys(PIXELS), ...Object.keys(LIGNES), ...Object.keys(LOGOS)];
   const utilisees = [...html.matchAll(/data-icone="([\w-]+)"/g)].map((m) => m[1]);
   assert.ok(utilisees.length >= 10, 'la page utilise bien les icônes de la source commune');
   for (const nom of utilisees) assert.ok(noms.includes(nom), `icône « ${nom} » absente de icones.js`);
@@ -152,7 +152,7 @@ test('historique : chaque discussion est un vrai bouton, la suppression rend le 
 });
 
 test('fenêtres modales : déclarées, focus gardé à l’intérieur, Échap rend le focus', () => {
-  for (const id of ['reglages-modal', 'memory-modal', 'prenom-modal']) {
+  for (const id of ['reglages-modal', 'prenom-modal']) {
     assert.match(html, new RegExp(`id="${id}" class="fenetre" role="dialog" aria-modal="true"`), `${id} est un vrai dialogue modal`);
   }
   // Tab et Maj+Tab bouclent sur les commandes visibles

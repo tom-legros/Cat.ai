@@ -37,3 +37,21 @@ test('MCP : catalogue filtré, redirections interdites, session fermée même en
   assert.equal(fermetures, 1);
   assert.equal(terminaisons, 1);
 });
+
+test('MCP : un nom d’outil inventé par le modèle est refusé sans rien demander, avec la marche à suivre', async () => {
+  let demandes = 0, appels = 0;
+  const { executerOutil } = chargerModule('principal/agent.js', {
+    './connecteur-mcp': { avecConnecteur: async (_adresse, _signal, action) => action([{ name: 'lecture' }], async () => { appels++; return { content: [{ type: 'text', text: 'ok' }] }; }) },
+  });
+  const ctx = {
+    reglages: () => ({ adresseMcp: 'http://127.0.0.1:3000/mcp' }),
+    ui: { demander: async () => { demandes++; return true; } },
+  };
+  const refus = await executerOutil('lire_connecteur', { nom: 'ollama', parametres: '{}' }, ctx);
+  assert.match(refus, /lister_connecteur/);
+  assert.equal(demandes, 0, 'pas de carte d’accord pour un outil qui n’existe pas');
+  assert.equal(appels, 0);
+  assert.match(await executerOutil('lire_connecteur', { nom: 'lecture', parametres: '{}' }, ctx), /Résultat du connecteur[\s\S]*ok/);
+  assert.equal(demandes, 1);
+  assert.equal(appels, 1);
+});

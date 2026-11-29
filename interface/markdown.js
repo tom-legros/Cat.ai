@@ -83,13 +83,63 @@ function afficherMaths(html, formules) {
     });
 }
 
+// ---------- Le journal des actions ----------
+// Les actions qui se suivent (« Lit composer.json », « Cherche sur internet… ») forment une seule petite liste : le
+// verbe en texte, l'objet en police de code, un point dont la couleur dit la nature de l'action. Elles sont mises de
+// côté avant Markdown (une adresse deviendrait un lien, un « _ » de l'italique), puis remises en HTML échappé.
+const DEBUT_JOURNAL = "\uE020"; // U+E010 et U+E011 servent aux maths (interface/maths.js)
+const FIN_JOURNAL = "\uE021";
+// Les verbes connus (interface : ACTIONS dans renderer.js), du plus long au plus court
+const VERBES_ACTION = [
+    ["Cherche sur internet", "web"], ["Lit la page", "web"], ["Lit le document", "lecture"],
+    ["Regarde les fichiers", "lecture"], ["Demande à ouvrir", "lecture"], ["Lit ton agenda", "info"], ["Regarde tes", "info"],
+    ["Ouvre", "web"], ["Clique sur", "web"], ["Lit", "lecture"], ["Cherche", "lecture"],
+    ["Veut écrire", "ecriture"], ["Veut modifier", "ecriture"], ["Écrit", "ecriture"], ["Modifie", "ecriture"],
+    ["Tu as refusé", "refus"], ["Refusé", "refus"], ["Retient", "info"], ["Regarde l'heure", "info"],
+];
+// Une adresse : le domaine et le chemin, sans « https:// » ni la fin de l'adresse ; l'adresse entière au survol
+function adresseCourte(url) {
+    try {
+        const u = new URL(url);
+        const chemin = u.pathname.replace(/\/$/, "");
+        const court = u.hostname.replace(/^www\./, "") + chemin;
+        return court.length > 60 ? court.slice(0, 59) + "…" : court;
+    } catch { return url; }
+}
+function formaterAction(texte) {
+    const t = String(texte).trim();
+    const trouve = VERBES_ACTION.find(([verbe]) => t === verbe || t.startsWith(verbe + " ") || t.startsWith(verbe + " :"));
+    const type = trouve ? trouve[1] : "info";
+    if (!trouve || t === trouve[0] || type === "refus" || type === "info") {
+        return { type, html: `<span class="journal__verbe">${escape(t)}</span>` };
+    }
+    const objet = t.slice(trouve[0].length).trim();
+    const url = /^https?:\/\/\S+$/.test(objet) ? objet : "";
+    const affiche = url ? adresseCourte(url) : objet;
+    return { type, html: `<span class="journal__verbe">${escape(trouve[0])}</span> <span class="journal__objet"${url ? ` title="${escape(url)}"` : ""}>${escape(affiche)}</span>` };
+}
+
 function renderMarkdown(src) {
     // Les qwen3 peuvent écrire leur réflexion entre <think> : on la cache
     src = src.replace(/<think>[\s\S]*?(<\/think>|$)/g, "");
+    // Les actions sont mises de côté, chacune dans son paragraphe, avant Markdown et les maths
+    const actions = [];
+    src = src.replace(LIGNE_ACTION, (ligne) => {
+        actions.push(ligne.slice(1, -1).trim());
+        return `\n\n${DEBUT_JOURNAL}${actions.length - 1}${FIN_JOURNAL}\n\n`;
+    });
     const { texte, formules } = protegerMaths(src);
     const html = afficherMaths(marked.parse(texte), formules)
-        .replace(new RegExp(`<p>${DEBUT_ACTION}(.*?)\\s*${FIN_ACTION}</p>`, "g"), '<p><span class="action">$1</span></p>')
-        // Un caractère de repère resté seul ne doit jamais s'afficher
-        .replace(new RegExp(`[${DEBUT_ACTION}${FIN_ACTION}]`, "g"), "");
+        // Les paragraphes d'actions qui se suivent deviennent une seule liste
+        .replace(new RegExp(`(?:<p>${DEBUT_JOURNAL}\\d+${FIN_JOURNAL}</p>\\s*)+`, "g"), (bloc) => {
+            const lignes = [...bloc.matchAll(new RegExp(`${DEBUT_JOURNAL}(\\d+)${FIN_JOURNAL}`, "g"))].map(([, n]) => {
+                const { type, html } = formaterAction(actions[Number(n)] || "");
+                return `<li class="journal__ligne journal__ligne--${type}">${html}</li>`;
+            });
+            return `<ul class="journal">${lignes.join("")}</ul>`;
+        })
+        // Un repère resté seul (action coupée au milieu d'un paragraphe) ne doit jamais s'afficher
+        .replace(new RegExp(`${DEBUT_JOURNAL}\\d+${FIN_JOURNAL}`, "g"), "")
+        .replace(new RegExp(`[${DEBUT_ACTION}${FIN_ACTION}${DEBUT_JOURNAL}${FIN_JOURNAL}]`, "g"), "");
     return DOMPurify.sanitize(html);
 }

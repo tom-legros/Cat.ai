@@ -31,7 +31,7 @@ test('diffusion, même réseau, et ce que le PC qui partage donne pour être ré
   assert.equal(R.memeReseau({ wlan0: [{ address: '10.133.4.7', netmask: '255.255.224.0', family: 'IPv4', internal: false }] }, '192.168.1.255'), false);
 });
 
-test('SSH : arguments sans shell, exactement la commande du raccourci de Tom', async () => {
+test('SSH : arguments sans shell, exactement la commande d’un raccourci de réveil', async () => {
   assert.deepEqual(R.argumentsSsh({ machine: 'moi@serveur', mac: 'AA:BB:CC:DD:EE:01', diffusion: '192.168.1.255' }),
     ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=8', 'moi@serveur', 'wakeonlan', '-i', '192.168.1.255', 'aa:bb:cc:dd:ee:01']);
   assert.equal(R.argumentsSsh({ machine: '-oProxyCommand=calc', mac: 'aa:bb:cc:dd:ee:01', diffusion: '192.168.1.255' }), null);
@@ -86,7 +86,7 @@ test('app : le PC qui partage donne sa MAC aux appareils ajoutés ; le portable 
   assert.match(lire('index.html'), /id="distant-reveil-par"/);
 });
 
-// La clé de Tom a une phrase de passe : Cat Ai (sans terminal) ne peut pas s'en servir. Une clé à lui, sans phrase,
+// Une clé SSH perso a souvent une phrase de passe : Cat Ai (sans terminal) ne peut pas s'en servir. Une clé à lui, sans phrase,
 // que le serveur bride à UNE commande : wakeonlan pour ce PC. Volée, elle ne sert qu'à allumer le PC.
 test('clé de réveil : ssh l utilise seule ; la ligne pour le serveur ne permet que wakeonlan', async () => {
   assert.deepEqual(R.argumentsSsh({ machine: 'moi@serveur', mac: 'aa:bb:cc:dd:ee:01', diffusion: '192.168.1.255', cle: '/home/a/.config/assistant-ia/cle-reveil' }),

@@ -4,7 +4,7 @@
 
 A pixel-art black cat that lives on your PC and helps with everything: explaining a topic, writing a message, studying, learning to code. It can also read your code and change it, always after you agree. The app speaks French.
 
-**100% free**: it runs with [Ollama](https://ollama.com) on your PC, or with the free tier of Gemini, Groq or OpenRouter. Paid models can't be used.
+**100% free**: it runs with [Ollama](https://ollama.com) on your PC, or with the free tier of Gemini or OpenRouter. Paid models can't be used.
 
 ![Cat Ai home screen](docs/accueil.png)
 

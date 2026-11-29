@@ -31,11 +31,13 @@ test('apparence : largeur normale, replier, et « Réduire les animations » ret
   assert.match(css, /body\.sans-animations \*, body\.sans-animations \*::before, body\.sans-animations \*::after \{ animation: none !important; transition: none !important; \}/);
 });
 
-test('mémoire : ouverte depuis les Réglages, on y revient en la fermant ; plus de bouton dans le menu latéral', () => {
+test('mémoire : directement dans sa section des Réglages (catai.md), plus de fenêtre à part ni de bouton dans le menu latéral', () => {
   const cote = html.slice(html.indexOf('<aside class="cote">'), html.indexOf('</aside>'));
-  assert.doesNotMatch(cote, /id="open-memory"/);
-  assert.match(html, /<section class="reglages__section" id="reglages-section-memoire"[\s\S]*?id="open-memory"/);
+  assert.doesNotMatch(cote, /id="memory-list"/);
+  const section = html.slice(html.indexOf('id="reglages-section-memoire"'), html.indexOf('id="reglages-section-apparence"'));
+  for (const id of ['prenom-actuel', 'changer-prenom', 'memory-count', 'ouvrir-catai-md', 'memory-list', 'memory-form']) assert.match(section, new RegExp(`id="${id}"`), id);
+  assert.doesNotMatch(html, /id="memory-modal"/);
   const renderer = lire('renderer.js');
-  // En fermant la mémoire, on revient sur l'onglet Mémoire des Réglages (son bouton y reprend le focus)
-  assert.ok(renderer.includes('if (nom === "memory") { $("#reglages-modal").hidden = false; afficherSection("reglages-section-memoire"); }'));
+  assert.match(renderer, /case "memoire": ouvrirMemoire\(\); break;/);
+  assert.match(renderer, /window\.addEventListener\("focus", async \(\) => \{\n    try \{ memory = await window\.api\.loadMemory\(\); renderMemory\(\); \}/, 'catai.md modifié à la main est relu');
 });

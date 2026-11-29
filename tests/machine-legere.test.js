@@ -172,7 +172,7 @@ test('petite machine : un modèle qui ne tient pas dans la mémoire libre n est 
   assert.match(main, /if \(LEGERE && !memoireVerifiee\) \{\s*tientEnMemoire\(OLLAMA, modele\)/);
 });
 
-// Vu par Tom (2026-11-27) : sur le portable (petite machine) branché sur Mon autre PC, le texte arrivait par paquets de
+// Vu en test (2026-11-27) : sur le portable (petite machine) branché sur Mon autre PC, le texte arrivait par paquets de
 // ~60 caractères toutes les 250 ms. Le rendu ralenti ne sert que si le modèle tourne sur CE PC.
 test('petite machine : le rendu n est ralenti que si le modèle tourne sur ce PC (pas avec Mon autre PC ou en ligne)', () => {
   const renderer = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'renderer.js'), 'utf8');

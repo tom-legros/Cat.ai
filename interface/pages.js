@@ -189,7 +189,7 @@ function dessinerFiche() {
 
     if (agent.avecModele) {
         const selFournisseur = creer("select");
-        const possibles = reglages.fournisseurs;
+        const possibles = reglages.fournisseurs.filter((f) => !f.cache || f.id === agent.fournisseur);
         selFournisseur.innerHTML = possibles.map((f) => `<option value="${escape(f.id)}"${f.aCle ? "" : " disabled"}>${escape(f.nom)}${f.aCle ? "" : " (pas de clé)"}</option>`).join("");
         selFournisseur.value = agent.fournisseur;
         selFournisseur.disabled = possibles.length < 2;

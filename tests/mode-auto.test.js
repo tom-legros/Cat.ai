@@ -19,7 +19,7 @@ function cadre(surcharges = {}) {
     setProject: (dir) => { c.projectDir = dir; return dir; },
     win: { webContents: { send: (canal, donnees) => evenements.push({ canal, ...donnees }) } },
     controllers: new Map(), ipcMain: { on: (canal, fn) => { handlers[canal] = fn; } },
-    fileOllama: require('../principal/file-ollama').creerFileOllama(), prechauffage: null, LEGERE: false,
+    fileOllama: require('../principal/file-ollama').creerFileOllama(), prechauffage: null, LEGERE: false, ajusterCouches: async () => null, connecteursActifs: () => ({}),
     idValide: () => true, urlsDans: () => [], verifierGratuit() {}, envoyeurPour: async () => () => {},
     limitesTaille: () => null, LIMITES_OLLAMA: { resultatOutil: 8000 }, MAX_STEPS: 10,
     copiesOccupees: new Set(),

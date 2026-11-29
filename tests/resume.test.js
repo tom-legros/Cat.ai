@@ -85,3 +85,22 @@ test('résumé : un échec conserve le résumé précédent et les messages non 
   await c.contexte.resumerSiBesoin(conv, {});
   assert.equal(JSON.stringify(conv), avant); assert.equal(c.sauvegardes(), 0);
 });
+
+// Retour de test : la jauge était à 90 % et la question suivante attendait le résumé ; il se fait maintenant juste après la réponse
+test('résumé forcé : quand la jauge est haute, même sous 12 000 caractères, sans toucher aux 4 derniers messages', async () => {
+  const c = cadre();
+  const court = { messages: Array.from({ length: 6 }, (_, i) => ({ role: i % 2 ? 'assistant' : 'user', content: 'court ' + i })) };
+  await c.contexte.resumerSiBesoin(court, null); assert.equal(c.appels.length, 0, 'sans forcer : rien');
+  await c.contexte.resumerSiBesoin(court, null, null, null, { force: true });
+  assert.equal(c.appels.length, 1); assert.equal(court.resumeJusqua, 2); assert.equal(court.resumeA, 6);
+  const quatre = { messages: court.messages.slice(0, 4) };
+  await c.contexte.resumerSiBesoin(quatre, null, null, null, { force: true });
+  assert.equal(c.appels.length, 1, 'quatre messages : rien à résumer');
+});
+
+test('résumé après la réponse : seulement en local, quand la jauge passe 75 %, et la question suivante l’attend', () => {
+  assert.match(source, /function resumerApresReponse\(conv, flux\)/);
+  assert.match(source, /void resumerApresReponse\(conv, flux\);/);
+  assert.match(source, /const resumeEnFond = resumesEnFond\.get\(conv\);\n\s+if \(resumeEnFond\) \{[^}]*await resumeEnFond;/);
+  assert.match(source, /const SEUIL_RESUME_APRES = 75;/);
+});

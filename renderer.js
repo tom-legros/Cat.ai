@@ -35,7 +35,6 @@ let convDuBrouillon = null; // la discussion à qui appartient ce qui est dans l
 let convAffichee = null;    // la discussion dessinée : on n'anime la colonne que si elle change
 let messagesEnvoyes = 0;  // depuis l'ouverture de l'app
 
-
 /* ---------- 3. Blocs de code : copier et enregistrer ---------- */
 const NOMS_PAR_LANGAGE = { html: "index.html", css: "style.css", javascript: "script.js", js: "script.js", php: "index.php", python: "main.py", py: "main.py", cpp: "main.cpp", "c++": "main.cpp", gdscript: "script.gd", json: "data.json" };
 
@@ -90,7 +89,6 @@ messagesEl.addEventListener("click", async (e) => {
     }
 });
 
-
 /* ---------- 4. Messages et discussions ---------- */
 // apercus : vignettes des images, seulement pendant la session (elles ne sont pas enregistrées avec la discussion)
 function listePieces(noms, apercus = {}) {
@@ -140,7 +138,8 @@ function addMessage(role, text, fichiers = [], apercus = {}, message = null, con
         nom.textContent = NOM_DU_CHAT;
         if (role === "assistant") {
             bulle.innerHTML = renderMarkdown(text);
-            animerQcm(bulle, { envoyer: envoyerDepuisQcm(conversation), cleDiscussion: conversation?.id });
+            if (message?.apercus) enrichirJournal(bulle, message.apercus.map((apercu) => ({ apercu })));
+            animerQcm(bulle, { envoyer: envoyerDepuisQcm(conversation), cleDiscussion: conversation?.id, sujet: conversation?.title });
         } else bulle.textContent = text;
         corps.append(nom, bulle);
         wrap.append(toile, corps);
@@ -229,6 +228,12 @@ function comparerVitesse(vitesses, modele, s) {
     const lent = habituelle >= 8 && s.debit < habituelle * SEUIL_LENTEUR ? { debit: Math.round(s.debit * 10) / 10, habituelle: Math.round(habituelle) } : null;
     return { vitesses: s.debit > habituelle ? { ...vitesses, [modele]: s.debit } : vitesses, lent };
 }
+// Réglage automatique des couches sur la carte graphique (principal/couches-gpu.js), annoncé sous la réponse lente
+const TEXTES_REGLAGE_GPU = {
+    essai: { court: "trop gros pour la carte : Cat Ai l'ajuste", long: "Le modèle déborde de la mémoire de la carte graphique. Cat Ai en laisse une petite partie au processeur pour la prochaine réponse, qui devrait aller bien plus vite." },
+    regle: { court: "réglé pour ta carte", long: "Cat Ai a trouvé le bon partage entre la carte graphique et le processeur pour ce modèle." },
+    sansGain: { court: "plus lent que d'habitude", long: "Cat Ai a essayé de partager le modèle entre la carte graphique et le processeur, sans gain. Ferme les programmes qui prennent la carte (jeu, Discord, navigateur…) ou prends un modèle plus petit." },
+};
 function noterVitesse(modele, s) {
     let vitesses = {};
     try { vitesses = JSON.parse(localStorage.getItem("vitessesModeles") || "{}") || {}; } catch {}
@@ -265,12 +270,16 @@ function blocStatistiques(message) {
             s.debit && `${nombre(s.debit, 0)} tokens/s`,
             s.premierMot !== null && `premier mot en ${nombre(s.premierMot)} s`,
         ].filter(Boolean).join(" · ") || "Statistiques";
-        if (message.lenteur) {
-            details.classList.add("msg__stats--lent");
+        const reglage = TEXTES_REGLAGE_GPU[message.reglageGpu];
+        if (message.lenteur || reglage) {
+            if (message.reglageGpu !== "regle") details.classList.add("msg__stats--lent");
             const note = document.createElement("span");
-            note.className = "stats__lent";
-            note.textContent = "plus lent que d'habitude";
-            note.title = `${nombre(message.lenteur.debit)} tokens/s au lieu d'environ ${message.lenteur.habituelle}. La carte graphique ne semble plus travailler : redémarre le PC si ça continue.`;
+            note.className = message.reglageGpu === "regle" ? "stats__regle" : "stats__lent";
+            note.textContent = reglage?.court || "plus lent que d'habitude";
+            note.title = [
+                message.lenteur && `${nombre(message.lenteur.debit)} tokens/s au lieu d'environ ${message.lenteur.habituelle}.`,
+                reglage?.long || "La mémoire de la carte graphique est sans doute pleine (jeu, Discord, navigateur…) : le modèle déborde dans la RAM, bien plus lente. Ferme ces programmes ou prends un modèle plus petit.",
+            ].filter(Boolean).join(" ");
             resume.append(" · ", note);
         }
         tuile("Vitesse", s.debit && `${nombre(s.debit, 0)} tokens/s`, "Vitesse d'écriture du modèle sur ton PC");
@@ -339,6 +348,22 @@ function ajouterActionsMessage(wrap, conv, message) {
         barre.lastElementChild.classList.add("msg__regenerer");
     }
     action("Supprimer le message", "corbeille", () => ouvrirActionMessage(conv, message, "supprimer"));
+    // Une fiche de révision : la télécharger en PDF ou en Markdown
+    if (message.role === "assistant" && message.fiche) {
+        for (const [format, nom] of [["pdf", "PDF"], ["md", "Markdown"]]) {
+            const bouton = document.createElement("button");
+            bouton.type = "button";
+            bouton.className = "msg__fiche";
+            bouton.textContent = nom;
+            bouton.title = `Télécharger la fiche en ${nom}`;
+            bouton.onclick = async () => {
+                const markdown = sansEtiquettes(message.content);
+                const r = await window.api.ficheEnregistrer({ format, titre: titreFiche(markdown, conv), markdown, html: format === "pdf" ? renderMarkdown(markdown) : "" });
+                retour.textContent = r.ok ? `Fiche enregistrée en ${nom}` : r.annule ? "" : r.erreur;
+            };
+            barre.append(bouton);
+        }
+    }
     if (Number.isFinite(message.dureeReponse)) {
         const duree = document.createElement("span");
         duree.className = "msg__duree";
@@ -417,7 +442,28 @@ function ouvrirActionMessage(conv, message, operation) {
 // Le texte suit la réponse seulement si on est déjà en bas : on peut remonter lire pendant que le chat écrit
 const enBas = () => messagesEl.scrollHeight - messagesEl.scrollTop - messagesEl.clientHeight < 80;
 
+// La jauge de contexte, pour les modèles d'Ollama (sur ce PC ou Mon autre PC) : ailleurs le contexte est bien plus grand
+function majJauge() {
+    const jauge = $("#jauge-contexte");
+    if (!jauge) return;
+    const f = fournisseurActif();
+    const local = f?.type === "ollama" || !!f?.distant;
+    if (!local || !current?.messages?.length) { jauge.hidden = true; return; }
+    const etat = etatJauge(contexteUtilise(current.messages, current.resumeJusqua || 0, current), CONTEXTE_OLLAMA);
+    jauge.hidden = false;
+    jauge.dataset.niveau = etat.niveau;
+    const resumeEnCours = resumesEnFond.has(current);
+    jauge.title = resumeEnCours ? "Résumé du début de la discussion en cours…" : etat.aide;
+    jauge.classList.toggle("is-resume", resumeEnCours);
+    jauge.setAttribute("aria-valuenow", String(etat.pourcent));
+    jauge.setAttribute("aria-valuetext", etat.aide);
+    jauge.querySelector(".jauge__plein").style.width = `${etat.pourcent}%`;
+    jauge.querySelector(".jauge__texte").textContent = etat.texte;
+}
+
 function renderConv() {
+    majJauge();
+    $("#fiche-conv").hidden = !(current?.messages?.length >= 2);
     changerBrouillon();
     void renderBarreCopie();
     // Une autre discussion : la colonne arrive en fondu, d'un bloc (les nouveaux messages gardent leur arrivée)
@@ -533,6 +579,8 @@ function renderList() {
         suppr.onclick = (e) => {
             e.stopPropagation();
             if (vivante) return;
+            // Maj enfoncée : suppression tout de suite, sans « Tu es sûr ? » (pour faire le ménage vite)
+            if (e.shiftKey) { supprimerDiscussion(c, place); return; }
             demanderSuppressionDiscussion(c, li, place);
         };
         // Renommer d'un clic, sans connaître le double-clic ni F2
@@ -665,6 +713,12 @@ function supprimerDiscussion(c, place) {
     return true;
 }
 
+// Maj enfoncée : toutes les croix de l'historique apparaissent en rouge, un clic supprime sans demander
+const majSuppression = (actif) => document.body.classList.toggle("maj-suppression", actif);
+window.addEventListener("keydown", (e) => { if (e.key === "Shift") majSuppression(true); });
+window.addEventListener("keyup", (e) => { if (e.key === "Shift") majSuppression(false); });
+window.addEventListener("blur", () => majSuppression(false));
+
 // Recherche de l'historique : filtre à la frappe, Échap efface, le × efface aussi
 $("#conv-recherche").addEventListener("input", renderList);
 $("#conv-recherche").addEventListener("keydown", (e) => {
@@ -743,7 +797,6 @@ function majBoutonEnvoi() {
     }
 }
 
-
 /* ---------- 5. Envoi ---------- */
 // Cherche si le message parle d'un dossier : chemin complet, projet connu, ou bureau/documents
 async function detectProject(text) {
@@ -769,12 +822,14 @@ async function detectProject(text) {
 // Liste des fichiers du projet + contenu des fichiers cités, donnés directement au modèle
 async function projectInfo(text) {
     const ctx = await window.api.projectContext(text);
-    if (!ctx) return "";
+    // La date du jour d'abord (interface/personnalite.js) : le chat la connaît sans appeler d'outil.
+    // Ici et pas dans les consignes : ce contexte change de toute façon, les consignes restent en cache.
+    if (!ctx) return phraseDate();
     let p = `\n\nFichiers du dossier ouvert :\n${ctx.files.join("\n") || "(vide)"}`;
     if (ctx.coupee) p += "\n(liste coupée : il y a d'autres fichiers, vois-les avec lister_fichiers)";
     for (const f of ctx.mentioned) p += `\n\nContenu de ${f.path} :\n\`\`\`\n${f.content}\n\`\`\``;
     p += `\n\nBase-toi UNIQUEMENT sur ces fichiers réels. Pour voir un autre fichier, utilise lire_fichier. N'invente jamais le contenu d'un fichier.`;
-    return p;
+    return `${phraseDate()}${p}`;
 }
 
 // Résumé automatique : au-delà de ce nombre de caractères, le début de la discussion est résumé
@@ -782,13 +837,14 @@ async function projectInfo(text) {
 const LIMITE_HISTORIQUE = 12000;
 const MESSAGES_GARDES = 4; // les derniers messages restent toujours en entier
 
-async function resumerSiBesoin(conv, bulle, statistiquesResume = null, choix = null) {
+// force : la jauge est haute (de longs résultats d'outils, par exemple), on résume même sous la limite de caractères
+async function resumerSiBesoin(conv, bulle, statistiquesResume = null, choix = null, { force = false } = {}) {
     const debut = conv.resumeJusqua || 0;
     const recents = conv.messages.slice(debut);
     const taille = recents.reduce((n, m) => n + m.content.length, 0);
-    if (taille < LIMITE_HISTORIQUE || recents.length <= MESSAGES_GARDES) return;
+    if ((taille < LIMITE_HISTORIQUE && !force) || recents.length <= MESSAGES_GARDES) return;
     const fin = conv.messages.length - MESSAGES_GARDES;
-    bulle.innerHTML = '<p><span class="action">Résume le début de la discussion pour ne pas l\'oublier</span></p>';
+    if (bulle) bulle.innerHTML = '<p><span class="action">Résume le début de la discussion pour ne pas l\'oublier</span></p>';
     // Instrumentation seule : durée de bout en bout (IPC, HTTP, génération), sans changer le déroulement
     // du résumé ni conserver son contenu. Liste fermée de champs natifs ; sans collecteur, rien de nouveau.
     const debutMesure = statistiquesResume ? performance.now() : null;
@@ -816,7 +872,22 @@ async function resumerSiBesoin(conv, bulle, statistiquesResume = null, choix = n
     if (!resume) return; // pas grave : on envoie quand même, le modèle oubliera juste le tout début
     conv.resume = resume;
     conv.resumeJusqua = fin;
+    conv.resumeA = conv.messages.length; // la mesure d'Ollama d'avant ce résumé ne vaut plus pour la jauge
     save();
+}
+
+// Retour de test : le résumé se faisait au message suivant, qui attendait. Il se fait maintenant juste après la réponse,
+// en fond (Ollama seulement : gratuit, sans quota), quand la jauge passe 75 % ou que l'historique dépasse la limite.
+const SEUIL_RESUME_APRES = 75;
+const resumesEnFond = new Map(); // discussion → résumé en cours (jamais enregistré)
+function resumerApresReponse(conv, flux) {
+    if (!flux.local || !flux.choix || resumesEnFond.has(conv)) return;
+    const { pourcent } = etatJauge(contexteUtilise(conv.messages, conv.resumeJusqua || 0, conv), CONTEXTE_OLLAMA);
+    const enCours = resumerSiBesoin(conv, null, null, flux.choix, { force: pourcent >= SEUIL_RESUME_APRES })
+        .catch(() => {}) // pas grave : on retentera avant le prochain message
+        .finally(() => { resumesEnFond.delete(conv); majJauge(); });
+    resumesEnFond.set(conv, enCours);
+    majJauge();
 }
 
 // Les étiquettes d'action sont pour l'utilisateur, pas pour le modèle : s'il les voyait dans l'historique,
@@ -855,6 +926,8 @@ function messagesPourLeModele(conv, modeProf = prof) {
     // par retirer (ou couper, avec plusieurs PDF) : le modèle ne pouvait plus les lire. On les rappelle à chaque envoi.
     const documents = [...new Map(conv.messages.flatMap((m) => (m.documents || []).map((d) => [d, m.nomsDocuments?.[d] || "document"]))).entries()];
     if (documents.length) liste.push({ role: "system", content: `Documents joints à cette discussion, à lire avec lire_document :\n- ${documents.map(([d, nom]) => `« ${nom} » : document = « ${d} »`).join("\n- ")}` });
+    if (conv.messages.filter((m) => m.role === "user").at(-1)?.fiche) liste.push({ role: "system", content: CONSIGNE_FICHE });
+    if (conv.seance && conv.messages.filter((m) => m.role === "user").length === 1) liste.push({ role: "system", content: consigneSeance(conv.seance) });
     if (dernierUser > 0) liste.push({ role: "system", content: "La conversation continue. Commence directement par l’explication demandée, sans salutation, sans présentation et sans prénom en ouverture. Les salutations précédentes appartiennent aux échanges déjà terminés." });
     const derniere = conv.messages.filter((m) => m.role === "user").at(-1)?.content || "";
     const rappel = rappelRecherche(derniere);
@@ -991,7 +1064,9 @@ async function send(text, destination = current, configuration = null, piecesPri
     let messageAjoute = false;
     const rendrePieces = () => rendrePiecesA(destination, piecesDuTour);
     try {
-        const trouve = text && (await detectProject(text));
+        // « … dans mes notes » : c'est le connecteur Fichiers et notes qui lit, pas un projet à ouvrir (retour de test)
+        const parleDeSesNotes = /\b(mes|tes|dans les) notes\b/i.test(text);
+        const trouve = text && !parleDeSesNotes && (await detectProject(text));
         if (trouve && trouve !== project) project = await window.api.openProjectPath(trouve);
 
         // Les images ne partent qu'à un modèle qui les voit : sinon on garde tout et on dit lequel prendre
@@ -1030,6 +1105,10 @@ async function send(text, destination = current, configuration = null, piecesPri
             if (convAffichee === destination) convAffichee = conv;
         }
         const message = { role: "user", content: contenu };
+        // Une séance de révision (interface/revisions-agenda.js) : la première réponse de l'utilisateur dit ce qui
+        // tombe au contrôle, c'est elle qui demande la fiche
+        const premiereReponseSeance = conv.seance?.type === "fiche" && !conv.messages.some((m) => m.role === "user");
+        if (ficheDemandee || premiereReponseSeance) { message.fiche = true; ficheDemandee = false; }
         if (fichiers.length) Object.assign(message, { affichage: text, fichiers });
         const documents = piecesDuMessage;
         if (documents.length) Object.assign(message, { documents, nomsDocuments: Object.fromEntries(pieces0.filter((p) => p.document).map((p) => [p.document, p.nom])) });
@@ -1106,6 +1185,12 @@ async function lancerReponse(conv, text, contexte = conv, remplace = null, confi
     const statistiquesResume = [];
     try {
         const contexteProjet = await projectInfo(text);
+        // Le résumé lancé juste après la réponse précédente n'est pas fini : on l'attend plutôt que d'en refaire un
+        const resumeEnFond = resumesEnFond.get(conv);
+        if (resumeEnFond) {
+            bulle.innerHTML = '<p><span class="action">Résume le début de la discussion pour ne pas l\'oublier</span></p>';
+            await resumeEnFond;
+        }
         if (!remplace) await resumerSiBesoin(conv, bulle, statistiquesResume, choix);
         bulle.innerHTML = "";
         // attend-modele : rien reçu du modèle pour l'instant, « Génération en cours… » reste affiché (même sous l'alerte de budget)
@@ -1113,7 +1198,7 @@ async function lancerReponse(conv, text, contexte = conv, remplace = null, confi
         bulle.classList.add("is-typing", "attend-modele");
         // Avec Ollama, des consignes lourdes réduisent la place disponible : l'utilisateur le voit en haut de la réponse
         const alerteBudget = local ? budgetConsignes(consignes) : "";
-        const flux = { id, el: bulle, wrap: preparations.get(conv)?.wrap, conv, chat, remplace, discussionEntamee, text: alerteBudget ? etiquetteAction(alerteBudget) : "", actions: [], statistiquesResume, debut: debutReponse, dernierSignal: Date.now(), local, modele: choix.model };
+        const flux = { id, el: bulle, wrap: preparations.get(conv)?.wrap, conv, chat, remplace, discussionEntamee, text: alerteBudget ? etiquetteAction(alerteBudget) : "", etapes: alerteBudget ? [{ nom: "budget" }] : [], reflexion: "", actions: [], statistiquesResume, debut: debutReponse, dernierSignal: Date.now(), local, modele: choix.model, choix };
         // Une demande de développement avec un dossier ouvert : la carte « Faire ça en tâche de fond ? » est montrée par
         // l'app à la fin de la réponse, même si le modèle n'a pas appelé proposer_tache (un petit modèle l'oublie souvent)
         flux.demandeTache = fonctionsExperimentales() && !choix.prof && !modeAuto && fautProposerTache(text, project) ? text : "";
@@ -1173,7 +1258,9 @@ function afficherFlux(flux, termine = false, force = false) {
     const rendre = () => {
         flux.renduPlanifie = false;
         flux.el.innerHTML = renderMarkdown(texteDuFlux(flux, termine));
-        animerQcm(flux.el, { envoyer: envoyerDepuisQcm(flux.conv), cleDiscussion: flux.conv?.id, termine });
+        enrichirJournal(flux.el, flux.etapes);
+        afficherReflexion(flux, termine);
+        animerQcm(flux.el, { envoyer: envoyerDepuisQcm(flux.conv), cleDiscussion: flux.conv?.id, termine, sujet: flux.conv?.title });
         if (flux.suivreRendu && flux.conv === current) messagesEl.scrollTop = messagesEl.scrollHeight;
     };
     flux.suivreRendu = suivre;
@@ -1203,13 +1290,26 @@ function ligneAttente(flux) {
     return flux?.el.parentElement.querySelector(".attente-ollama");
 }
 
-window.api.onChatEtat(({ id, etat }) => {
+window.api.onChatEtat(({ id, etat, avant }) => {
     const flux = fluxParId(id);
     if (!flux) return;
     flux.attenteOllama = etat === "attente-ollama";
+    // Combien de réponses passent avant celle-ci : Ollama n'en fait qu'une à la fois sur le PC
+    flux.avantOllama = flux.attenteOllama && Number.isInteger(avant) && avant > 0 ? avant : 0;
     flux.dernierSignal = Date.now();
     if (!flux.attenteOllama) ligneAttente(flux)?.remove();
 });
+
+// La ligne sous une réponse qui attend son tour : Ollama ne fait qu'une réponse à la fois sur le PC
+function texteAttenteOllama(avant) {
+    return avant > 1 ? `${avant} réponses avant la tienne` : avant === 1 ? "Une réponse avant la tienne" : "Une autre réponse est en cours";
+}
+// L'explication complète, au survol de la ligne d'attente
+const AIDE_ATTENTE = "Ollama fait une réponse à la fois sur ton PC : la tienne part dès que la précédente est finie. Le bouton carré annule.";
+// Vu en test : 1 minute sans un mot, la carte graphique saturée (pilote coincé, Discord, jeu…). On le dit, sans attendre la fin
+const ATTENTE_SATUREE = 45000;
+const CONSEIL_SATURE = " Si c'est souvent aussi lent, la carte graphique est sans doute pleine : ferme Discord, les jeux ou le fond d'écran animé, ou redémarre le PC.";
+const AIDE_SILENCE = "Charger le modèle, réfléchir ou écrire un fichier entier peut prendre une à deux minutes avant le premier mot. Le bouton carré arrête.";
 
 // Une seule minuterie pour toutes les réponses locales en cours : chacune garde son dernier signal
 function majVeille() {
@@ -1234,16 +1334,78 @@ function majVeille() {
                 if (suivre && flux.conv === current) messagesEl.scrollTop = messagesEl.scrollHeight;
             }
             ligne.firstChild.textContent = flux.attenteOllama
-                ? "En attente d'Ollama : une autre opération locale est en cours. Tu peux annuler avec le bouton carré."
-                : `Ollama travaille sur ton PC depuis ${Math.round(silence / 1000)} s sans rien afficher : `
-                + "charger le modèle ou écrire un fichier entier peut prendre une à deux minutes. Tu peux arrêter avec le bouton carré.";
+                ? texteAttenteOllama(flux.avantOllama)
+                : `Le modèle travaille depuis ${Math.round(silence / 1000)} s…${silence >= ATTENTE_SATUREE ? CONSEIL_SATURE : ""}`;
+            ligne.title = flux.attenteOllama ? AIDE_ATTENTE : AIDE_SILENCE;
         }
     }, 1000);
+}
+
+// L'aperçu du résultat d'un outil : il va à la dernière étape de ce nom qui n'en a pas encore
+window.api.onDetail(({ id, name, apercu }) => {
+    const flux = fluxParId(id);
+    if (!flux) return;
+    const etape = [...flux.etapes].reverse().find((e) => e.nom === name && e.apercu === undefined);
+    if (!etape) return;
+    etape.apercu = String(apercu || "").slice(0, 2000);
+    afficherFlux(flux);
+});
+// La réflexion du modèle arrive par morceaux, avant la réponse
+window.api.onReflexion(({ id, text }) => {
+    const flux = fluxParId(id);
+    if (!flux) return;
+    if (!flux.reflexion) flux.debutReflexion = Date.now();
+    flux.reflexion += String(text || "");
+    flux.finReflexion = Date.now();
+    flux.dernierSignal = Date.now();
+    afficherFlux(flux);
+});
+
+// Les lignes du journal qui ont un aperçu deviennent dépliables (comme OpenCode : on voit ce qui a été lu ou trouvé).
+// La bulle est redessinée à chaque morceau : l'état ouvert / fermé est gardé dans l'étape.
+function enrichirJournal(el, etapes = []) {
+    el.querySelectorAll(".journal__ligne").forEach((li, i) => {
+        const etape = etapes[i];
+        if (!etape?.apercu) return;
+        const details = document.createElement("details");
+        details.className = "journal__details";
+        details.open = !!etape.ouvert;
+        const resume = document.createElement("summary");
+        resume.append(...li.childNodes);
+        const extrait = document.createElement("pre");
+        extrait.className = "journal__apercu";
+        extrait.textContent = etape.apercu;
+        details.append(resume, extrait);
+        details.addEventListener("toggle", () => { etape.ouvert = details.open; });
+        li.append(details);
+        li.classList.add("is-deroulable");
+    });
+}
+
+// La réflexion du modèle, repliée au-dessus de la réponse : « Réfléchit… » pendant, « A réfléchi 12 s » après
+function afficherReflexion(flux, termine) {
+    if (!flux.reflexion) return;
+    const details = document.createElement("details");
+    details.className = "reflexion";
+    details.open = !!flux.reflexionOuverte;
+    // En cours tant que la réflexion est la dernière chose reçue (un outil ou du texte la termine)
+    const enCours = !termine && (flux.finReflexion || 0) >= (flux.dernierAutre || 0);
+    const secondes = Math.max(1, Math.round(((flux.finReflexion || Date.now()) - (flux.debutReflexion || Date.now())) / 1000));
+    const resume = document.createElement("summary");
+    resume.textContent = enCours ? "Réfléchit…" : `A réfléchi ${secondes} s`;
+    resume.classList.toggle("is-en-cours", enCours);
+    const texte = document.createElement("div");
+    texte.className = "reflexion__texte";
+    texte.textContent = flux.reflexion.trim();
+    details.append(resume, texte);
+    details.addEventListener("toggle", () => { flux.reflexionOuverte = details.open; });
+    flux.el.prepend(details);
 }
 
 window.api.onChunk(({ id, text }) => {
     const flux = fluxParId(id);
     if (!flux) return;
+    flux.dernierAutre = Date.now();
     flux.text += text.replace(/[]/g, ""); // le modèle ne peut pas écrire de marqueur d'action
     flux.el.classList.remove("attend-modele", "is-preparation");
     afficherFlux(flux);
@@ -1269,6 +1431,12 @@ const ACTIONS = {
     refus: (a) => `Refusé : ${a.chemin} n'a pas changé (mode prof)`,
     lister_connecteur: () => "Consulte le catalogue du connecteur",
     lire_connecteur: () => "Demande une lecture au connecteur",
+    lister_notes: (a) => `Regarde tes notes${a.dossier ? " (" + a.dossier + ")" : ""}`,
+    lire_note: (a) => `Lit ${a.chemin}`,
+    chercher_notes: (a) => `Cherche « ${a.texte} » dans tes notes`,
+    lire_agenda: (a) => `Lit ton agenda${a.du ? " du " + a.du : ""}${a.au ? " au " + a.au : ""}`,
+    lire_mails: (a) => (a.cherche ? `Cherche « ${a.cherche} » dans tes mails` : "Regarde tes derniers mails"),
+    lire_mail: (a) => `Lit le mail n° ${a.numero}`,
     verifier_godot: () => "Propose de vérifier le projet Godot",
     lancer_tests: () => "Demande à lancer les tests du projet",
     proposer_tache: () => "Propose une tâche de fond",
@@ -1293,6 +1461,8 @@ window.api.onTool(({ id, name, args }) => {
     const texte = ((flux.auto && ACTIONS_AUTO[name]) || ACTIONS[name] || (() => name))(args || {});
     // Une ligne spéciale, affichée comme une petite étiquette
     flux.text += etiquetteAction(texte);
+    flux.etapes.push({ nom: name });
+    flux.dernierAutre = Date.now();
     afficherFlux(flux);
 });
 
@@ -1303,6 +1473,7 @@ window.api.onAction(({ id, action }) => {
 });
 
 function finirFlux(flux) {
+    majJauge();
     fluxParConv.delete(flux.conv);
     ligneAttente(flux)?.remove();
     flux.el.classList.remove("is-typing");
@@ -1313,7 +1484,7 @@ function finirFlux(flux) {
     majSaisie();
 }
 
-window.api.onDone(({ id, interrompu, statistiquesOllama, nombreOutils }) => {
+window.api.onDone(({ id, interrompu, statistiquesOllama, nombreOutils, reglageGpu }) => {
     const flux = fluxParId(id);
     if (!flux) return;
     // Le dernier rendu, toujours : un QCM devient une carte seulement quand la réponse est finie (interface/qcm.js)
@@ -1328,9 +1499,13 @@ window.api.onDone(({ id, interrompu, statistiquesOllama, nombreOutils }) => {
             message.nombreOutils = nombreOutils;
             const lent = noterVitesse(flux.modele, syntheseOllama(statistiquesOllama));
             if (lent) message.lenteur = lent;
+            if (reglageGpu) message.reglageGpu = reglageGpu;
         }
         if (!interrompu && flux.statistiquesResume?.length) message.statistiquesResume = flux.statistiquesResume;
         if (flux.actions.length) message.actions = flux.actions;
+        if (conv.messages.at(-1)?.role === "user" && conv.messages.at(-1).fiche) message.fiche = true;
+        const apercus = (flux.etapes || []).map((e) => e.apercu || "");
+        if (apercus.some(Boolean) && apercus.join("").length <= 30000) message.apercus = apercus;
         if (remplace) conv.messages.pop();
         conv.messages.push(message);
         if (!remplace) ajouterActionsMessage(wrap, conv, message);
@@ -1346,6 +1521,7 @@ window.api.onDone(({ id, interrompu, statistiquesOllama, nombreOutils }) => {
         if (current === conv) renderConv();
     }
     save();
+    if (!interrompu && !remplace) void resumerApresReponse(conv, flux);
     void proposerTitre(conv, flux, interrompu);
 });
 
@@ -1370,7 +1546,6 @@ async function proposerTitre(conv, flux, interrompu) {
     save();
     renderList();
 }
-
 
 window.api.onError(({ id, error, modeleCasse }) => {
     const flux = fluxParId(id);
@@ -1618,6 +1793,38 @@ function exporterDiscussion(conv) {
     setTimeout(() => URL.revokeObjectURL(lien.href), 1000);
 }
 
+// /reviser : les questions du carnet à revoir aujourd'hui, en QCM, dans une nouvelle discussion. Le modèle n'est pas
+// appelé : c'est instantané. Les réponses remettent à jour le carnet (répétition espacée, principal/revisions.js).
+// La fiche de révision : le modèle l'écrit dans la discussion (consigne CONSIGNE_FICHE), puis la réponse reçoit
+// deux boutons pour la télécharger en PDF ou en Markdown
+let ficheDemandee = false;
+function demanderFiche() {
+    if (!current?.messages?.length) { noteSaisie("Discute d'abord d'un sujet : la fiche résume la discussion"); return; }
+    if (conversationOccupee(current)) { noteSaisie("Attends la fin de la réponse en cours"); return; }
+    ficheDemandee = true;
+    send("Fais-moi une fiche de révision de cette discussion.", current);
+}
+// Le titre de la fiche : son « # », sinon le titre de la discussion
+const titreFiche = (markdown, conv) => (String(markdown).match(/^#\s+(.+)$/m)?.[1] || conv?.title || "Fiche de révision").replace(/[*_`]/g, "").trim();
+
+async function reviser() {
+    const { bloc, resume, matiere } = await window.api.revisionsARevoir();
+    if (!bloc) {
+        noteSaisie(resume.total ? `Rien à revoir aujourd'hui : ${resume.total} question${resume.total > 1 ? "s" : ""} dans ton carnet, ${resume.sues} bien sue${resume.sues > 1 ? "s" : ""}` : "Ton carnet est vide : réponds à un QCM et ses questions y seront gardées");
+        return;
+    }
+    const n = (bloc.match(/^Q: /gm) || []).length;
+    const date = new Date().toLocaleDateString("fr-FR", { day: "numeric", month: "long" });
+    // Un contrôle proche dans l'agenda : ses questions passent d'abord (principal/planning.js)
+    const conv = { id: crypto.randomUUID(), title: matiere ? `Révisions : ${matiere}` : `Révisions du ${date}`, titreChoisi: true, messages: [] };
+    conv.messages.push({ role: "assistant", content: `${n} question${n > 1 ? "s" : ""} de ton carnet à revoir aujourd'hui${matiere ? `, celles de ${matiere} d'abord pour ton contrôle` : ""} :\n\n${bloc}` });
+    convs.unshift(conv);
+    current = conv;
+    renderConv();
+    renderList();
+    save();
+}
+
 function executerCommande(c, argument) {
     fermerCommandes();
     input.focus();
@@ -1673,7 +1880,9 @@ function executerCommande(c, argument) {
             montrerRecherche(true);
             if (argument) { $("#conv-recherche").value = argument; $("#conv-recherche").dispatchEvent(new Event("input")); }
             break;
-        case "memoire": $("#open-memory").click(); break;
+        case "fiche": demanderFiche(); break;
+        case "planning": afficherPlanning(); break;
+        case "memoire": ouvrirMemoire(); break;
         case "modeles": document.querySelector('[data-page="modeles"]')?.click(); break;
         case "reglages": ouvrirFournisseurs(); break;
         case "terminal": $("#ouvrir-terminal").click(); break;
@@ -1702,6 +1911,7 @@ input.addEventListener("keydown", (e) => {
 
 messagesEl.addEventListener("animationend", (e) => { if (e.target === messagesEl) messagesEl.classList.remove("is-change"); });
 $("#renommer-conv").innerHTML = icone("stylo");
+$("#fiche-conv").onclick = demanderFiche;
 $("#renommer-conv").onclick = () => renommerDiscussion();
 $("#titre-conv").ondblclick = () => renommerDiscussion();
 // F2 renomme la discussion ouverte, sauf si on est en train d'écrire ailleurs
@@ -1716,7 +1926,6 @@ $("#new-chat").onclick = () => {
     renderConv();
     input.focus();
 };
-
 
 /* ---------- 6. Grand chat de l'accueil ---------- */
 const mascotte = $("#mascotte");
@@ -1777,8 +1986,6 @@ function surActivite() {
 }
 ["pointermove", "pointerdown", "keydown"].forEach((type) => window.addEventListener(type, surActivite, { passive: true }));
 
-
-
 /* ---------- 7. Projet ---------- */
 function renderProject() {
     // Le dossier ouvert s'affiche comme un état ; sans dossier, c'est le menu + qui propose d'en ouvrir un
@@ -1807,7 +2014,6 @@ window.api.onProjectChanged((p) => {
         if (cle) dire(REPLIQUES.projets[cle]);
     }
 });
-
 
 /* ---------- 7b. Mode prof et rôles ---------- */
 const boutonProf = $("#mode-prof");
@@ -1956,7 +2162,6 @@ window.addEventListener("drop", async (e) => {
     input.focus();
 });
 
-
 /* ---------- 7d. Fenêtre avant / après ---------- */
 const CONTEXTE = 3; // lignes inchangées gardées autour de chaque modification
 
@@ -2023,6 +2228,7 @@ function repondreConfirmation(ok) {
         const flux = fluxParId(confirmationRequeteId);
         if (flux) {
             flux.text += etiquetteAction("Tu as refusé : le fichier n'a pas changé");
+            flux.etapes.push({ nom: "refus" });
             afficherFlux(flux);
         }
     }
@@ -2038,10 +2244,10 @@ window.api.onConfirmCancel(({ id }) => {
 });
 window.addEventListener("keydown", (e) => { if (e.key === "Escape" && confirmationEnCours !== null) repondreConfirmation(false); });
 
-
 /* ---------- 8. Mémoire ---------- */
 function renderMemory() {
     $("#memory-count").textContent = memory.length;
+    $("#prenom-actuel").textContent = prenom;
     const list = $("#memory-list");
     list.innerHTML = "";
     if (!memory.length) list.innerHTML = '<li class="discret">Rien pour l\'instant.</li>';
@@ -2108,9 +2314,42 @@ $("#memory-form").addEventListener("submit", (e) => {
     renderMemory();
 });
 
-// La mémoire s'ouvre depuis les Réglages ; en la fermant, on revient aux Réglages
-$("#open-memory").onclick = () => { $("#reglages-modal").hidden = true; $("#prenom-actuel").textContent = prenom; $("#memory-modal").hidden = false; $("#close-memory").focus(); };
-$("#changer-prenom").onclick = async () => { $("#memory-modal").hidden = true; await demanderPrenom(); };
+// La mémoire est une section des Réglages (catai.md). « Changer » le prénom ouvre sa petite fenêtre par-dessus.
+// Le prénom se change sur place, dans sa ligne des Réglages : pas de fenêtre par-dessus, on reste dans le menu
+function editionPrenom(ouverte) {
+    $("#prenom-affichage").hidden = ouverte;
+    $("#changer-prenom").hidden = ouverte;
+    $("#prenom-edition").hidden = !ouverte;
+    if (ouverte) { $("#prenom-nouveau").value = prenom; $("#prenom-nouveau").select(); }
+    else $("#changer-prenom").focus();
+}
+$("#changer-prenom").onclick = () => editionPrenom(true);
+$("#prenom-annuler").onclick = () => editionPrenom(false);
+$("#prenom-nouveau").addEventListener("keydown", (e) => {
+    // Échap annule la saisie sans fermer les Réglages
+    if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); editionPrenom(false); }
+});
+$("#prenom-edition").onsubmit = async (e) => {
+    e.preventDefault();
+    const champ = $("#prenom-nouveau");
+    if (!champ.value.trim()) return champ.focus();
+    prenom = await window.api.setPrenom(champ.value);
+    renderSalutation();
+    renderMemory();
+    editionPrenom(false);
+};
+$("#ouvrir-catai-md").onclick = async () => {
+    const r = await window.api.ouvrirFichierMemoire();
+    if (!r.ok) $("#reglages-statut").textContent = `catai.md n'a pas pu s'ouvrir : ${r.erreur}`;
+};
+// catai.md modifié à la main pendant que l'app était en arrière-plan : relu au retour
+window.addEventListener("focus", async () => {
+    try { memory = await window.api.loadMemory(); renderMemory(); } catch { /* la mémoire reste celle d'avant */ }
+});
+function ouvrirMemoire() {
+    ouvrirFournisseurs();
+    afficherSection("reglages-section-memoire", { focus: true });
+}
 
 // Fenêtre du prénom : au premier lancement, ou depuis « Mémoire ». Elle ne se ferme qu'avec un prénom.
 function demanderPrenom() {
@@ -2160,7 +2399,6 @@ window.api.onMemoireAjout(({ fait, remplace }) => {
     minuterieMemoireAjout = setTimeout(() => (memoireAjoutEl.textContent = ""), 20000);
 });
 
-
 /* ---------- 8b. Fournisseurs et modèles ---------- */
 // Les clés ne passent jamais par ici : main.js nous dit seulement si une clé est enregistrée (aCle)
 const fournisseurSel = $("#fournisseur");
@@ -2169,7 +2407,7 @@ const fournisseurActif = () => reglages.fournisseurs.find((f) => f.id === reglag
 
 function renderFournisseurs() {
     fournisseurSel.innerHTML = reglages.fournisseurs
-        .filter((f) => !f.distant || f.baseUrl)
+        .filter((f) => (!f.distant || f.baseUrl) && !f.cache)
         .map((f) => `<option value="${escape(f.id)}">${escape(f.nom)}${f.aCle ? "" : " (pas de clé)"}</option>`)
         .join("");
     fournisseurSel.value = reglages.actif;
@@ -2260,7 +2498,6 @@ async function loadModels(modeleDemande) {
     } else statusEl.textContent = ok ? (f.distant ? `${f.nom} connecté` : `${f.nom} connecté · en ligne`) : (erreur || "").split("\n")[0] || `${f.nom} ne répond pas`;
     await renderDemarrage(f, ok ? models : []);
 }
-
 
 /* ---------- Premier lancement : avoir un modèle ---------- */
 
@@ -2577,7 +2814,7 @@ function ouvrirMenuModeles() {
 
     // Le fournisseur actif d'abord : c'est celui qu'on change le plus souvent
     const fournisseurs = reglages.fournisseurs
-        .filter((f) => f.type === "ollama" || f.aCle)
+        .filter((f) => (f.type === "ollama" || f.aCle) && !f.cache)
         .sort((a, b) => (a.id === reglages.actif ? -1 : b.id === reglages.actif ? 1 : 0));
 
     const groupes = fournisseurs.map((f) => ({
@@ -2704,7 +2941,6 @@ function ouvrirMenuModeles() {
     menu.hidden = false;
     recherche.focus();
 }
-
 
 // Choisit un modèle : même fournisseur, changement direct ; autre fournisseur, on le charge d'abord
 function choisirCerveau(f, modele) {
@@ -2963,6 +3199,7 @@ window.addEventListener("keydown", (e) => {
 });
 
 // Le modèle choisi est retenu pour chaque fournisseur
+modelSel.addEventListener("change", () => majJauge());
 modelSel.addEventListener("change", async () => {
     afficherConseil();
     prechauffer();
@@ -2978,7 +3215,7 @@ function renderPanneauFournisseurs() {
     // Le serveur personnalisé est réservé aux connaisseurs : rangé dans « Avancé »
     const avance = $("#fournisseurs-avance");
     if (avance) avance.innerHTML = "";
-    reglages.fournisseurs.filter((f) => f.type !== "ollama" && !f.distant).forEach((f) => {
+    reglages.fournisseurs.filter((f) => f.type !== "ollama" && !f.distant && !f.cache).forEach((f) => {
         const carte = document.createElement("form");
         carte.className = "fournisseur" + (f.modifiable ? " fournisseur--perso" : "");
         carte.dataset.fournisseur = f.id;
@@ -3130,6 +3367,7 @@ function ouvrirFournisseurs() {
     renderPanneauFournisseurs();
     majCommandeCatai();
     majRecherche();
+    majConnecteurs();
     majPartage();
     afficherMoteur(moteurDe(reglages.actif));
     $("#reglages-modal").hidden = false;
@@ -3311,41 +3549,6 @@ $("#distant-oublier").onclick = async () => {
     majPartage();
 };
 
-// Recherche sur internet : son propre SearXNG (Réglages › Outils)
-async function majRecherche() {
-    try { const { url } = await window.api.rechercheEtat(); $("#recherche-url").value = url; if (url) $("#recherche-statut").textContent = "Le chat cherche avec ton SearXNG."; } catch {}
-}
-$("#recherche-enregistrer").onclick = async () => {
-    const bouton = $("#recherche-enregistrer");
-    bouton.disabled = true;
-    $("#recherche-statut").textContent = "Essai…";
-    try {
-        const r = await window.api.rechercheRegler($("#recherche-url").value);
-        $("#recherche-statut").textContent = r.ok ? r.message : r.erreur;
-        if (r.ok) $("#recherche-url").value = r.url;
-    } finally { bouton.disabled = false; }
-};
-
-// La commande catai (Réglages › Outils) : installée en un clic, sans npm link (principal/installer-catai.js)
-let cataiInstallee = false;
-async function majCommandeCatai(message = "") {
-    try {
-        const etat = await window.api.cataiEtat();
-        cataiInstallee = !!etat.installee;
-        $("#catai-installer").textContent = cataiInstallee ? "Retirer" : "Installer";
-        $("#catai-etat").textContent = message || (cataiInstallee ? "Installée : tape catai dans un terminal." : "Cat Ai dans n'importe quel terminal : tape catai.");
-    } catch { /* l'état reste celui d'avant */ }
-}
-$("#catai-installer").onclick = async () => {
-    const bouton = $("#catai-installer");
-    bouton.disabled = true;
-    try {
-        const r = cataiInstallee ? await window.api.cataiRetirer() : await window.api.cataiInstaller();
-        await majCommandeCatai(r.ok ? r.message : r.erreur);
-    } finally { bouton.disabled = false; }
-};
-
-
 // Le texte de l'accueil dit la vérité : tout reste sur le PC seulement avec Ollama ou un serveur local
 // Ollama, ou un serveur sur le PC (LM Studio…) : rien ne sort du PC
 const fournisseurLocal = (f) => f.type === "ollama" || !!f.distant || /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/i.test(f.baseUrl || "");
@@ -3384,7 +3587,6 @@ function renderAccueil(f) {
     texte.textContent = fournisseurLocal(f) ? "" : `Modèle en ligne, chez ${f.nom} : tes messages passent par ses serveurs.`;
     renderSalutation();
 }
-
 
 /* ---------- 9. Démarrage ---------- */
 
@@ -3451,26 +3653,12 @@ function appliquerPerso() {
 
 // Fenêtre Réglages : fournisseur, modèle et clés
 $("#reglages-voir-modeles").addEventListener("click", () => { $("#close-reglages").click(); document.querySelector('[data-page="modeles"]')?.click(); });
-$("#open-reglages").onclick = ouvrirFournisseurs;
+$("#open-reglages").onclick = () => { ouvrirFournisseurs(); afficherMajOllama(); };
+
 // Terminal : catai (le CLI) s'ouvre dans une console, sur le dossier ouvert. Les commandes / viendront aussi dans le chat.
 $("#ouvrir-terminal").onclick = async () => {
     const r = await window.api.ouvrirTerminal();
     if (!r.ok) addMessage("error", r.erreur);
-};
-window.api.lireAdresseMcp().then((adresse) => { if (!$("#mcp-adresse").value) $("#mcp-adresse").value = adresse; });
-$("#mcp-form").onsubmit = async (e) => {
-    e.preventDefault();
-    const champ = $("#mcp-adresse");
-    const statut = $("#mcp-statut");
-    try {
-        const resultat = await window.api.enregistrerAdresseMcp(champ.value.trim());
-        statut.textContent = resultat.erreur || (resultat.adresse ? "Connecteur enregistré." : "Connecteur désactivé.");
-        if (!resultat.erreur) {
-            champ.value = resultat.adresse;
-            dejaPrechauffe = "";
-            prechauffer();
-        }
-    } catch { statut.textContent = "Impossible d’enregistrer le connecteur."; }
 };
 // Une fenêtre ouverte garde le clavier : Tab et Maj+Tab bouclent entre ses commandes visibles
 function bouclerFocus(modal, e) {
@@ -3490,12 +3678,11 @@ function bouclerFocus(modal, e) {
     }
 }
 
-for (const nom of ["reglages", "memory"]) {
+// La mémoire n'a plus de fenêtre à elle : c'est une section des Réglages (catai.md)
+for (const nom of ["reglages"]) {
     const modal = $(`#${nom}-modal`);
     const fermer = () => {
         modal.hidden = true;
-        // La mémoire vit dans les Réglages, onglet Mémoire : on y revient (le bouton qui reprend le focus y est)
-        if (nom === "memory") { $("#reglages-modal").hidden = false; afficherSection("reglages-section-memoire"); }
         $(`#open-${nom}`).focus();
     };
     $(`#close-${nom}`).onclick = fermer;
@@ -3511,49 +3698,6 @@ $("#prenom-modal").addEventListener("keydown", (e) => bouclerFocus($("#prenom-mo
 
 // Confirmation d'écriture et mise à jour : même boucle de focus, Échap ferme la mise à jour (pas la confirmation)
 $("#diff-modal").addEventListener("keydown", (e) => bouclerFocus($("#diff-modal"), e));
-$("#maj-modal").addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && !e.defaultPrevented) { $("#maj-modal").hidden = true; return; }
-    bouclerFocus($("#maj-modal"), e);
-});
-
-// Mise à jour : main.js prévient quand une version plus récente existe sur GitHub (principal/miseajour.js).
-// Une fenêtre l'annonce avec ses nouveautés ; rien ne se télécharge sans un clic, et « Redémarrer » installe
-// puis relance l'app (les discussions sont gardées). « Plus tard » ferme : une version téléchargée
-// s'installera de toute façon à la fermeture de l'app.
-$("#maj-plus-tard").onclick = () => ($("#maj-modal").hidden = true);
-
-window.api.onMiseAJour(({ etat, version, pourcent, notes }) => {
-    const titre = $("#maj-titre");
-    const texte = $("#maj-texte");
-    const bouton = $("#maj-bouton");
-    const etaitFermee = $("#maj-modal").hidden;
-    $("#maj-modal").hidden = false;
-    // À l'ouverture seulement : le clavier entre dans la fenêtre, sans le reprendre à chaque progression
-    if (etaitFermee) $("#maj-plus-tard").focus();
-    bouton.hidden = false;
-    bouton.disabled = false;
-    if (etat === "dispo") {
-        titre.textContent = `Cat Ai ${version} est sortie`;
-        texte.textContent = "Une nouvelle version du chat t'attend. La mise à jour garde tes discussions, ta mémoire et tes réglages.";
-        // Les notes viennent de la page de la release sur GitHub : nettoyées, et sans images (elles ne chargeraient pas)
-        $("#maj-notes").innerHTML = notes ? DOMPurify.sanitize(notes, { FORBID_TAGS: ["img", "style", "form", "input", "button"], FORBID_ATTR: ["style"] }) : "";
-        $("#maj-notes").hidden = !notes;
-        bouton.textContent = "Mettre à jour";
-        bouton.onclick = () => { bouton.disabled = true; texte.textContent = "Téléchargement…"; window.api.telechargerMiseAJour(); };
-    } else if (etat === "telechargement") {
-        texte.textContent = `Téléchargement… ${pourcent} %`;
-        bouton.hidden = true;
-    } else if (etat === "prete") {
-        titre.textContent = `Cat Ai ${version} est prête`;
-        texte.textContent = "Redémarre l'app pour l'installer, ça prend quelques secondes. Sinon, elle s'installera quand tu fermeras Cat Ai.";
-        bouton.textContent = "Redémarrer maintenant";
-        bouton.onclick = () => window.api.installerMiseAJour();
-    } else {
-        titre.textContent = "La mise à jour a échoué";
-        texte.textContent = "Elle n'a pas pu se télécharger. Vérifie ta connexion, ou prends-la à la main sur la page GitHub de Cat Ai.";
-        bouton.hidden = true;
-    }
-});
 
 (async () => {
     appliquerNom();

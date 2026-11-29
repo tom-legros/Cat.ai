@@ -35,3 +35,18 @@ test('Ollama : une notification défaillante ou annulante ne laisse pas de place
   await assert.rejects(file.prendre({ signal: arret.signal, onAttente() { arret.abort(); throw Error('Fermeture'); } }), { name: 'AbortError' });
   fin(); (await suivant)(); assert.equal(file.occupee, false);
 });
+
+test('la file dit à chaque demande en attente combien passent avant elle, et la met à jour quand la file avance', async () => {
+  const file = creerFileOllama();
+  const vus = { b: [], c: [] };
+  const liberer1 = await file.prendre();
+  const pb = file.prendre({ onAttente: (avant) => vus.b.push(avant) });
+  const pc = file.prendre({ onAttente: (avant) => vus.c.push(avant) });
+  assert.deepEqual(vus, { b: [1], c: [2] });
+  liberer1();
+  const libererB = await pb;
+  assert.deepEqual(vus.c, [2, 1], 'c passe en tête de file');
+  libererB();
+  (await pc)();
+  assert.deepEqual(vus.b, [1]);
+});
